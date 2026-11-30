@@ -5,7 +5,7 @@ import {
   Calendar, Clock, Users, BookOpen, Sparkles, CheckCircle2, 
   AlertTriangle, RefreshCw, Plus, Trash2, Edit3, Save, Download, 
   Printer, Filter, Search, Layers, ChevronRight, UserCheck, X,
-  Lock, Unlock, History, FileText, Table, ChevronDown, Eye, ArrowLeft
+  Lock, Unlock, History, FileText, Table, ChevronDown, Eye, ArrowLeft, RotateCcw
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import headerLogo from "../assets/logo image.jpg";
@@ -174,7 +174,20 @@ export default function TimetableManager() {
   const [coordinators, setCoordinators] = useState(() => {
     try {
       const saved = localStorage.getItem("timetable_coordinators");
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          examCoordinator: "Mrs.M.Logapriya, AP/CSE",
+          placementCoordinator: "Mrs.M.Buvaneswari, AP/CSE",
+          timetableIncharge: "TIME TABLE INCHARGE",
+          hod: "HOD",
+          principal: "PRINCIPAL",
+          showTimetableIncharge: true,
+          showHod: true,
+          showPrincipal: true,
+          ...parsed
+        };
+      }
     } catch {
       // Ignore storage read errors
     }
@@ -182,9 +195,16 @@ export default function TimetableManager() {
       examCoordinator: "Mrs.M.Logapriya, AP/CSE",
       placementCoordinator: "Mrs.M.Buvaneswari, AP/CSE",
       timetableIncharge: "TIME TABLE INCHARGE",
-      hod: "HOD"
+      hod: "HOD",
+      principal: "PRINCIPAL",
+      showTimetableIncharge: true,
+      showHod: true,
+      showPrincipal: true
     };
   });
+
+  // Key to reset in-place edits in print preview without reloading
+  const [printSheetKey, setPrintSheetKey] = useState(0);
 
   // Printable Academic Year Override (for Print Modals)
   const [printAcademicYear, setPrintAcademicYear] = useState(() => {
@@ -2495,8 +2515,15 @@ export default function TimetableManager() {
         wsData.push(["Class Advisor", classAdvisors[cls.classKey] ? formatFacultyInfo(classAdvisors[cls.classKey]) : "-"]);
         wsData.push(["Exam Coordinator", coordinators.examCoordinator || "Mrs.M.Logapriya, AP/CSE"]);
         wsData.push(["Placement Coordinator", coordinators.placementCoordinator || "Mrs.M.Buvaneswari, AP/CSE"]);
-        wsData.push(["Time Table Incharge", coordinators.timetableIncharge || "TIME TABLE INCHARGE"]);
-        wsData.push(["HOD", coordinators.hod || "HOD"]);
+        if (coordinators.showTimetableIncharge !== false) {
+          wsData.push(["Time Table Incharge", coordinators.timetableIncharge || "TIME TABLE INCHARGE"]);
+        }
+        if (coordinators.showHod !== false) {
+          wsData.push(["HOD", coordinators.hod || "HOD"]);
+        }
+        if (coordinators.showPrincipal !== false) {
+          wsData.push(["Principal", coordinators.principal || "PRINCIPAL"]);
+        }
 
         const ws = XLSX.utils.aoa_to_sheet(wsData);
         ws["!cols"] = [
@@ -2742,15 +2769,18 @@ th, td {
   <!-- Bottom Signatures -->
   <table style="border: none; margin-top: 18px; width: 100%;">
     <tr style="border: none;">
-      <td style="border: none; text-align: left; font-weight: bold; font-size: 9.5pt; width: 33%;">
-        Time Table Incharge
-      </td>
-      <td style="border: none; text-align: center; font-weight: bold; font-size: 9.5pt; width: 33%;">
-        HOD
-      </td>
-      <td style="border: none; text-align: right; font-weight: bold; font-size: 9.5pt; width: 33%;">
-        Principal
-      </td>
+      ${coordinators.showTimetableIncharge !== false ? `
+      <td style="border: none; text-align: left; font-weight: bold; font-size: 9.5pt;">
+        ${coordinators.timetableIncharge || "Time Table Incharge"}
+      </td>` : ''}
+      ${coordinators.showHod !== false ? `
+      <td style="border: none; text-align: center; font-weight: bold; font-size: 9.5pt;">
+        ${coordinators.hod || "HOD"}
+      </td>` : ''}
+      ${coordinators.showPrincipal !== false ? `
+      <td style="border: none; text-align: right; font-weight: bold; font-size: 9.5pt;">
+        ${coordinators.principal || "Principal"}
+      </td>` : ''}
     </tr>
   </table>
 </div>
@@ -5406,15 +5436,22 @@ th, td {
                 </span>
               </div>
 
-              {/* Card 2: Coordinators and Incharges */}
+              {/* Card 2: Coordinators and Print Signatures */}
               <div style={{ background: "rgba(0,0,0,0.25)", padding: "1.2rem", borderRadius: "12px", border: "1px solid rgba(192, 132, 252, 0.25)" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
-                  <span style={{ fontSize: "1.2rem" }}>👥</span>
-                  <span style={{ fontWeight: "700", fontSize: "0.95rem", color: "#c084fc" }}>Official Coordinators (Print Footer)</span>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "8px", flexWrap: "wrap", gap: "6px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <span style={{ fontSize: "1.2rem" }}>👥</span>
+                    <span style={{ fontWeight: "700", fontSize: "0.95rem", color: "#c084fc" }}>Coordinators & Official Signatures</span>
+                  </div>
+                  <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
+                    Configures course table footer & bottom signatures
+                  </span>
                 </div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+
+                {/* Part A: Course Table Coordinators */}
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginBottom: "12px" }}>
                   <div>
-                    <label style={{ fontSize: "0.72rem", color: "var(--text-muted)", display: "block", marginBottom: "3px" }}>Exam Coordinator:</label>
+                    <label style={{ fontSize: "0.72rem", color: "var(--text-muted)", display: "block", marginBottom: "3px" }}>Exam Coordinator (Table Footer):</label>
                     <input 
                       type="text" 
                       className="select-input"
@@ -5425,7 +5462,7 @@ th, td {
                     />
                   </div>
                   <div>
-                    <label style={{ fontSize: "0.72rem", color: "var(--text-muted)", display: "block", marginBottom: "3px" }}>Placement Coordinator:</label>
+                    <label style={{ fontSize: "0.72rem", color: "var(--text-muted)", display: "block", marginBottom: "3px" }}>Placement Coordinator (Table Footer):</label>
                     <input 
                       type="text" 
                       className="select-input"
@@ -5435,27 +5472,85 @@ th, td {
                       style={{ width: "100%", padding: "0.45rem 0.75rem", fontSize: "0.8rem" }}
                     />
                   </div>
-                  <div>
-                    <label style={{ fontSize: "0.72rem", color: "var(--text-muted)", display: "block", marginBottom: "3px" }}>Timetable Incharge:</label>
-                    <input 
-                      type="text" 
-                      className="select-input"
-                      value={coordinators.timetableIncharge || ""} 
-                      onChange={e => setCoordinators(prev => ({ ...prev, timetableIncharge: e.target.value }))}
-                      placeholder="TIME TABLE INCHARGE"
-                      style={{ width: "100%", padding: "0.45rem 0.75rem", fontSize: "0.8rem" }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ fontSize: "0.72rem", color: "var(--text-muted)", display: "block", marginBottom: "3px" }}>HOD Name / Signature:</label>
-                    <input 
-                      type="text" 
-                      className="select-input"
-                      value={coordinators.hod || ""} 
-                      onChange={e => setCoordinators(prev => ({ ...prev, hod: e.target.value }))}
-                      placeholder="HOD"
-                      style={{ width: "100%", padding: "0.45rem 0.75rem", fontSize: "0.8rem" }}
-                    />
+                </div>
+
+                {/* Part B: Bottom Signatures Row */}
+                <div style={{ borderTop: "1px dashed rgba(255, 255, 255, 0.12)", paddingTop: "10px" }}>
+                  <span style={{ fontSize: "0.75rem", fontWeight: "800", color: "#a855f7", display: "block", marginBottom: "6px" }}>
+                    ✍️ Official Bottom Signatures on Timetable (Check to Include / Uncheck to Hide):
+                  </span>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "10px" }}>
+                    {/* 1. Timetable Incharge */}
+                    <div style={{ background: "rgba(255, 255, 255, 0.03)", padding: "8px 10px", borderRadius: "8px", border: "1px solid rgba(255, 255, 255, 0.08)" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
+                        <label style={{ fontSize: "0.72rem", fontWeight: "700", color: "#818cf8", margin: 0 }}>Timetable Incharge:</label>
+                        <label style={{ fontSize: "0.68rem", display: "flex", alignItems: "center", gap: "4px", color: "var(--text-muted)", cursor: "pointer" }}>
+                          <input 
+                            type="checkbox"
+                            checked={coordinators.showTimetableIncharge !== false}
+                            onChange={e => setCoordinators(prev => ({ ...prev, showTimetableIncharge: e.target.checked }))}
+                          />
+                          Show
+                        </label>
+                      </div>
+                      <input 
+                        type="text" 
+                        className="select-input"
+                        value={coordinators.timetableIncharge || ""} 
+                        onChange={e => setCoordinators(prev => ({ ...prev, timetableIncharge: e.target.value }))}
+                        placeholder="TIME TABLE INCHARGE"
+                        disabled={coordinators.showTimetableIncharge === false}
+                        style={{ width: "100%", padding: "0.4rem 0.6rem", fontSize: "0.78rem", opacity: coordinators.showTimetableIncharge === false ? 0.5 : 1 }}
+                      />
+                    </div>
+
+                    {/* 2. HOD */}
+                    <div style={{ background: "rgba(255, 255, 255, 0.03)", padding: "8px 10px", borderRadius: "8px", border: "1px solid rgba(255, 255, 255, 0.08)" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
+                        <label style={{ fontSize: "0.72rem", fontWeight: "700", color: "#34d399", margin: 0 }}>HOD:</label>
+                        <label style={{ fontSize: "0.68rem", display: "flex", alignItems: "center", gap: "4px", color: "var(--text-muted)", cursor: "pointer" }}>
+                          <input 
+                            type="checkbox"
+                            checked={coordinators.showHod !== false}
+                            onChange={e => setCoordinators(prev => ({ ...prev, showHod: e.target.checked }))}
+                          />
+                          Show
+                        </label>
+                      </div>
+                      <input 
+                        type="text" 
+                        className="select-input"
+                        value={coordinators.hod || ""} 
+                        onChange={e => setCoordinators(prev => ({ ...prev, hod: e.target.value }))}
+                        placeholder="HOD"
+                        disabled={coordinators.showHod === false}
+                        style={{ width: "100%", padding: "0.4rem 0.6rem", fontSize: "0.78rem", opacity: coordinators.showHod === false ? 0.5 : 1 }}
+                      />
+                    </div>
+
+                    {/* 3. Principal */}
+                    <div style={{ background: "rgba(255, 255, 255, 0.03)", padding: "8px 10px", borderRadius: "8px", border: "1px solid rgba(255, 255, 255, 0.08)" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
+                        <label style={{ fontSize: "0.72rem", fontWeight: "700", color: "#f472b6", margin: 0 }}>Principal:</label>
+                        <label style={{ fontSize: "0.68rem", display: "flex", alignItems: "center", gap: "4px", color: coordinators.showPrincipal !== false ? "#34d399" : "var(--text-muted)", fontWeight: "700", cursor: "pointer" }}>
+                          <input 
+                            type="checkbox"
+                            checked={coordinators.showPrincipal !== false}
+                            onChange={e => setCoordinators(prev => ({ ...prev, showPrincipal: e.target.checked }))}
+                          />
+                          {coordinators.showPrincipal !== false ? "Active" : "Hidden"}
+                        </label>
+                      </div>
+                      <input 
+                        type="text" 
+                        className="select-input"
+                        value={coordinators.principal !== undefined ? coordinators.principal : "PRINCIPAL"} 
+                        onChange={e => setCoordinators(prev => ({ ...prev, principal: e.target.value }))}
+                        placeholder="PRINCIPAL"
+                        disabled={coordinators.showPrincipal === false}
+                        style={{ width: "100%", padding: "0.4rem 0.6rem", fontSize: "0.78rem", opacity: coordinators.showPrincipal === false ? 0.5 : 1 }}
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -7810,6 +7905,91 @@ th, td {
                   style={{ width: "115px", padding: "4px 8px", fontSize: "0.8rem", fontWeight: "700" }}
                 />
               </div>
+
+              {/* Bottom Signatures Live Toggle */}
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "4px 8px", background: "rgba(255,255,255,0.06)", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.12)" }}>
+                <span style={{ fontSize: "0.72rem", fontWeight: "800", color: "#c084fc" }}>SIGNATURES:</span>
+                <label style={{ fontSize: "0.72rem", color: "#cbd5e1", display: "flex", alignItems: "center", gap: "3px", cursor: "pointer" }}>
+                  <input 
+                    type="checkbox" 
+                    checked={coordinators.showTimetableIncharge !== false} 
+                    onChange={e => {
+                      const upd = { ...coordinators, showTimetableIncharge: e.target.checked };
+                      setCoordinators(upd);
+                      localStorage.setItem("timetable_coordinators", JSON.stringify(upd));
+                    }} 
+                  />
+                  Incharge
+                </label>
+                <label style={{ fontSize: "0.72rem", color: "#cbd5e1", display: "flex", alignItems: "center", gap: "3px", cursor: "pointer" }}>
+                  <input 
+                    type="checkbox" 
+                    checked={coordinators.showHod !== false} 
+                    onChange={e => {
+                      const upd = { ...coordinators, showHod: e.target.checked };
+                      setCoordinators(upd);
+                      localStorage.setItem("timetable_coordinators", JSON.stringify(upd));
+                    }} 
+                  />
+                  HOD
+                </label>
+                <label style={{ fontSize: "0.72rem", color: coordinators.showPrincipal !== false ? "#38bdf8" : "#94a3b8", display: "flex", alignItems: "center", gap: "3px", cursor: "pointer", fontWeight: "700" }}>
+                  <input 
+                    type="checkbox" 
+                    checked={coordinators.showPrincipal !== false} 
+                    onChange={e => {
+                      const upd = { ...coordinators, showPrincipal: e.target.checked };
+                      setCoordinators(upd);
+                      localStorage.setItem("timetable_coordinators", JSON.stringify(upd));
+                    }} 
+                  />
+                  Principal {coordinators.showPrincipal !== false ? "✓" : "✗"}
+                </label>
+              </div>
+            </div>
+
+            {/* In-Place Live Print Edit Info Bar */}
+            <div style={{
+              width: "100%",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              background: "rgba(56, 189, 248, 0.1)",
+              border: "1px dashed rgba(56, 189, 248, 0.35)",
+              borderRadius: "8px",
+              padding: "6px 12px",
+              fontSize: "0.78rem",
+              color: "#e0f2fe",
+              flexWrap: "wrap",
+              gap: "8px"
+            }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <span>✏️</span>
+                <span>
+                  <strong>Live Print Edit:</strong> Click directly on any <u>Staff Name</u>, <u>Course Title</u>, or <u>Signature</u> on the sheet below to type changes or erase before printing. (Changes affect print only; database is untouched).
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPrintSheetKey(k => k + 1)}
+                className="btn btn-secondary"
+                style={{
+                  fontSize: "0.72rem",
+                  padding: "3px 10px",
+                  borderRadius: "6px",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  background: "rgba(255,255,255,0.08)",
+                  color: "#ffffff",
+                  border: "1px solid rgba(255,255,255,0.2)",
+                  cursor: "pointer"
+                }}
+                title="Reset any live text edits on the sheet back to default"
+              >
+                <RotateCcw size={12} />
+                <span>Reset Edits</span>
+              </button>
             </div>
 
             <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
@@ -7924,7 +8104,7 @@ th, td {
 
               return (
                 <div 
-                  key={cls.classKey || cIdx}
+                  key={`${cls.classKey || cIdx}-${printSheetKey}`}
                   className="class-print-sheet"
                   style={{
                     width: "100%",
@@ -7940,7 +8120,12 @@ th, td {
                   }}
                 >
                   {/* Top Right IQAC Number */}
-                  <div style={{ textAlign: "right", fontSize: "9.5pt", fontWeight: "800", color: "#000000", marginBottom: "4px", fontFamily: "Arial, sans-serif" }}>
+                  <div 
+                    contentEditable 
+                    suppressContentEditableWarning 
+                    style={{ textAlign: "right", fontSize: "9.5pt", fontWeight: "800", color: "#000000", marginBottom: "4px", fontFamily: "Arial, sans-serif", cursor: "text" }}
+                    title="Click to edit IQAC Number before printing"
+                  >
                     {iqacNumber || "MEC/IQAC/2026 - 27/CSE/006"}
                   </div>
 
@@ -7965,10 +8150,10 @@ th, td {
 
                   {/* Subheader: Year/Sem/Sec & HALL NO */}
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", fontWeight: "900", fontSize: "10pt", margin: "10px 0 4px", color: "#000000", fontFamily: "Arial, sans-serif" }}>
-                    <div>
+                    <div contentEditable suppressContentEditableWarning style={{ cursor: "text" }} title="Click to edit Year/Sem/Sec">
                       Year/Sem/Sec: {cls.year}/{getRomanSem(cls.year, semesterType)}/{cls.section}
                     </div>
-                    <div>
+                    <div contentEditable suppressContentEditableWarning style={{ cursor: "text" }} title="Click to edit HALL NO">
                       HALL NO: {hallNumbers[cls.classKey] || "LH-1"}
                     </div>
                   </div>
@@ -8017,10 +8202,20 @@ th, td {
                             <td style={{ border: "1px solid #000000", fontWeight: "900", background: "#f8fafc", fontSize: "9pt" }}>
                               {shortDay}
                             </td>
-                            <td style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px" }}>
+                            <td 
+                              contentEditable 
+                              suppressContentEditableWarning 
+                              style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px", cursor: "text" }}
+                              title="Click to edit Period 1 slot"
+                            >
                               {getSlotVal(1)}
                             </td>
-                            <td style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px" }}>
+                            <td 
+                              contentEditable 
+                              suppressContentEditableWarning 
+                              style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px", cursor: "text" }}
+                              title="Click to edit Period 2 slot"
+                            >
                               {getSlotVal(2)}
                             </td>
 
@@ -8042,10 +8237,20 @@ th, td {
                               </td>
                             )}
 
-                            <td style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px" }}>
+                            <td 
+                              contentEditable 
+                              suppressContentEditableWarning 
+                              style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px", cursor: "text" }}
+                              title="Click to edit Period 3 slot"
+                            >
                               {getSlotVal(3)}
                             </td>
-                            <td style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px" }}>
+                            <td 
+                              contentEditable 
+                              suppressContentEditableWarning 
+                              style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px", cursor: "text" }}
+                              title="Click to edit Period 4 slot"
+                            >
                               {getSlotVal(4)}
                             </td>
 
@@ -8067,13 +8272,28 @@ th, td {
                               </td>
                             )}
 
-                            <td style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px" }}>
+                            <td 
+                              contentEditable 
+                              suppressContentEditableWarning 
+                              style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px", cursor: "text" }}
+                              title="Click to edit Period 5 slot"
+                            >
                               {getSlotVal(5)}
                             </td>
-                            <td style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px" }}>
+                            <td 
+                              contentEditable 
+                              suppressContentEditableWarning 
+                              style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px", cursor: "text" }}
+                              title="Click to edit Period 6 slot"
+                            >
                               {getSlotVal(6)}
                             </td>
-                            <td style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px" }}>
+                            <td 
+                              contentEditable 
+                              suppressContentEditableWarning 
+                              style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px", cursor: "text" }}
+                              title="Click to edit Period 7 slot"
+                            >
                               {getSlotVal(7)}
                             </td>
                           </tr>
@@ -8100,13 +8320,28 @@ th, td {
                       {uniqueClsAllocs.map((a, idx) => (
                         <tr key={idx}>
                           <td style={{ border: "1px solid #000000", textAlign: "center", padding: "4px" }}>{idx + 1}</td>
-                          <td style={{ border: "1px solid #000000", padding: "4px 8px", fontWeight: "600" }}>
+                          <td 
+                            contentEditable 
+                            suppressContentEditableWarning 
+                            style={{ border: "1px solid #000000", padding: "4px 8px", fontWeight: "600", cursor: "text" }}
+                            title="Click to edit Course Code & Title before printing"
+                          >
                             {a.subjectCode === a.subjectName ? a.subjectCode : `${a.subjectCode} - ${a.subjectName}`}
                           </td>
-                          <td style={{ border: "1px solid #000000", textAlign: "center", padding: "4px", fontWeight: "800" }}>
+                          <td 
+                            contentEditable 
+                            suppressContentEditableWarning 
+                            style={{ border: "1px solid #000000", textAlign: "center", padding: "4px", fontWeight: "800", cursor: "text" }}
+                            title="Click to edit Abbreviation before printing"
+                          >
                             {a.shortName || a.subjectCode}
                           </td>
-                          <td style={{ border: "1px solid #000000", padding: "4px 8px" }}>
+                          <td 
+                            contentEditable 
+                            suppressContentEditableWarning 
+                            style={{ border: "1px solid #000000", padding: "4px 8px", cursor: "text" }}
+                            title="Click to edit or remove Staff Name before printing"
+                          >
                             {a.facultyNames && a.facultyNames.length > 0
                               ? a.facultyNames.map(f => formatFacultyInfo(f)).join(", ")
                               : "-"}
@@ -8116,33 +8351,107 @@ th, td {
                       {/* Coordinator Rows */}
                       <tr>
                         <td colSpan={3} style={{ border: "1px solid #000000", textAlign: "right", padding: "4px 12px", fontWeight: "900" }}>Class Advisor</td>
-                        <td style={{ border: "1px solid #000000", padding: "4px 8px", fontWeight: "800" }}>
+                        <td 
+                          contentEditable 
+                          suppressContentEditableWarning 
+                          style={{ border: "1px solid #000000", padding: "4px 8px", fontWeight: "800", cursor: "text" }}
+                          title="Click to edit Class Advisor"
+                        >
                           {classAdvisors[cls.classKey] ? formatFacultyInfo(classAdvisors[cls.classKey]) : "-"}
                         </td>
                       </tr>
                       <tr>
                         <td colSpan={3} style={{ border: "1px solid #000000", textAlign: "right", padding: "4px 12px", fontWeight: "900" }}>Exam Coordinator</td>
-                        <td style={{ border: "1px solid #000000", padding: "4px 8px", fontWeight: "800" }}>
+                        <td 
+                          contentEditable 
+                          suppressContentEditableWarning 
+                          style={{ border: "1px solid #000000", padding: "4px 8px", fontWeight: "800", cursor: "text" }}
+                          title="Click to edit Exam Coordinator"
+                        >
                           {coordinators.examCoordinator || "Mrs.M.Logapriya, AP/CSE"}
                         </td>
                       </tr>
                       <tr>
                         <td colSpan={3} style={{ border: "1px solid #000000", textAlign: "right", padding: "4px 12px", fontWeight: "900" }}>Placement Coordinator</td>
-                        <td style={{ border: "1px solid #000000", padding: "4px 8px", fontWeight: "800" }}>
+                        <td 
+                          contentEditable 
+                          suppressContentEditableWarning 
+                          style={{ border: "1px solid #000000", padding: "4px 8px", fontWeight: "800", cursor: "text" }}
+                          title="Click to edit Placement Coordinator"
+                        >
                           {coordinators.placementCoordinator || "Mrs.M.Buvaneswari, AP/CSE"}
                         </td>
                       </tr>
                     </tbody>
                   </table>
 
-                  {/* Bottom Signatures */}
-                  <div 
-                    className="class-print-signatures"
-                    style={{ display: "flex", justifyContent: "space-between", marginTop: "35px", padding: "0 10px", fontWeight: "900", fontSize: "9.5pt", color: "#000000", fontFamily: "Arial, sans-serif" }}
-                  >
-                    <div>{coordinators.timetableIncharge || "TIME TABLE INCHARGE"}</div>
-                    <div>{coordinators.hod || "HOD"}</div>
-                  </div>
+                  {/* Bottom Signatures (Configurable & Editable) */}
+                  {(() => {
+                    const showIncharge = coordinators.showTimetableIncharge !== false && (coordinators.timetableIncharge || "TIME TABLE INCHARGE");
+                    const showHod = coordinators.showHod !== false && (coordinators.hod || "HOD");
+                    const showPrincipal = coordinators.showPrincipal !== false && (coordinators.principal || "PRINCIPAL");
+
+                    if (!showIncharge && !showHod && !showPrincipal) return null;
+
+                    return (
+                      <div 
+                        className="class-print-signatures"
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "flex-end",
+                          marginTop: "38px",
+                          padding: "0 15px",
+                          fontWeight: "900",
+                          fontSize: "9.5pt",
+                          color: "#000000",
+                          fontFamily: "Arial, sans-serif"
+                        }}
+                      >
+                        {showIncharge && (
+                          <div style={{ textAlign: "center", minWidth: "160px" }}>
+                            <div style={{ height: "24px" }}></div>
+                            <div 
+                              contentEditable 
+                              suppressContentEditableWarning 
+                              style={{ cursor: "text", outline: "none" }}
+                              title="Click to edit Incharge signature label"
+                            >
+                              {coordinators.timetableIncharge || "TIME TABLE INCHARGE"}
+                            </div>
+                          </div>
+                        )}
+
+                        {showHod && (
+                          <div style={{ textAlign: "center", minWidth: "120px" }}>
+                            <div style={{ height: "24px" }}></div>
+                            <div 
+                              contentEditable 
+                              suppressContentEditableWarning 
+                              style={{ cursor: "text", outline: "none" }}
+                              title="Click to edit HOD signature label"
+                            >
+                              {coordinators.hod || "HOD"}
+                            </div>
+                          </div>
+                        )}
+
+                        {showPrincipal && (
+                          <div style={{ textAlign: "center", minWidth: "120px" }}>
+                            <div style={{ height: "24px" }}></div>
+                            <div 
+                              contentEditable 
+                              suppressContentEditableWarning 
+                              style={{ cursor: "text", outline: "none" }}
+                              title="Click to edit Principal signature label"
+                            >
+                              {coordinators.principal || "PRINCIPAL"}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}
@@ -8275,6 +8584,91 @@ th, td {
                   style={{ width: "115px", padding: "4px 8px", fontSize: "0.8rem", fontWeight: "700" }}
                 />
               </div>
+
+              {/* Bottom Signatures Live Toggle */}
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "4px 8px", background: "rgba(255,255,255,0.06)", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.12)" }}>
+                <span style={{ fontSize: "0.72rem", fontWeight: "800", color: "#c084fc" }}>SIGNATURES:</span>
+                <label style={{ fontSize: "0.72rem", color: "#cbd5e1", display: "flex", alignItems: "center", gap: "3px", cursor: "pointer" }}>
+                  <input 
+                    type="checkbox" 
+                    checked={coordinators.showTimetableIncharge !== false} 
+                    onChange={e => {
+                      const upd = { ...coordinators, showTimetableIncharge: e.target.checked };
+                      setCoordinators(upd);
+                      localStorage.setItem("timetable_coordinators", JSON.stringify(upd));
+                    }} 
+                  />
+                  Incharge
+                </label>
+                <label style={{ fontSize: "0.72rem", color: "#cbd5e1", display: "flex", alignItems: "center", gap: "3px", cursor: "pointer" }}>
+                  <input 
+                    type="checkbox" 
+                    checked={coordinators.showHod !== false} 
+                    onChange={e => {
+                      const upd = { ...coordinators, showHod: e.target.checked };
+                      setCoordinators(upd);
+                      localStorage.setItem("timetable_coordinators", JSON.stringify(upd));
+                    }} 
+                  />
+                  HOD
+                </label>
+                <label style={{ fontSize: "0.72rem", color: coordinators.showPrincipal !== false ? "#38bdf8" : "#94a3b8", display: "flex", alignItems: "center", gap: "3px", cursor: "pointer", fontWeight: "700" }}>
+                  <input 
+                    type="checkbox" 
+                    checked={coordinators.showPrincipal !== false} 
+                    onChange={e => {
+                      const upd = { ...coordinators, showPrincipal: e.target.checked };
+                      setCoordinators(upd);
+                      localStorage.setItem("timetable_coordinators", JSON.stringify(upd));
+                    }} 
+                  />
+                  Principal {coordinators.showPrincipal !== false ? "✓" : "✗"}
+                </label>
+              </div>
+            </div>
+
+            {/* In-Place Live Print Edit Info Bar */}
+            <div style={{
+              width: "100%",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              background: "rgba(56, 189, 248, 0.1)",
+              border: "1px dashed rgba(56, 189, 248, 0.35)",
+              borderRadius: "8px",
+              padding: "6px 12px",
+              fontSize: "0.78rem",
+              color: "#e0f2fe",
+              flexWrap: "wrap",
+              gap: "8px"
+            }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <span>✏️</span>
+                <span>
+                  <strong>Live Print Edit:</strong> Click directly on any <u>Staff Name</u>, <u>Course Title</u>, or <u>Signature</u> on the sheet below to type changes or erase before printing. (Changes affect print only; database is untouched).
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPrintSheetKey(k => k + 1)}
+                className="btn btn-secondary"
+                style={{
+                  fontSize: "0.72rem",
+                  padding: "3px 10px",
+                  borderRadius: "6px",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  background: "rgba(255,255,255,0.08)",
+                  color: "#ffffff",
+                  border: "1px solid rgba(255,255,255,0.2)",
+                  cursor: "pointer"
+                }}
+                title="Reset any live text edits on the sheet back to default"
+              >
+                <RotateCcw size={12} />
+                <span>Reset Edits</span>
+              </button>
             </div>
 
             <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
@@ -8560,14 +8954,25 @@ th, td {
                     </tbody>
                   </table>
 
-                  {/* Bottom Signatures */}
-                  <div 
-                    className="faculty-print-signatures"
-                    style={{ display: "flex", justifyContent: "space-between", marginTop: "40px", padding: "0 10px", fontWeight: "900", fontSize: "10pt", color: "#000000", fontFamily: "Arial, sans-serif" }}
-                  >
-                    <div>{coordinators.timetableIncharge || "TIME TABLE INCHARGE"}</div>
-                    <div>{coordinators.hod || "HOD"}</div>
-                  </div>
+                  {/* Bottom Signatures (Configurable & Editable) */}
+                  {(() => {
+                    const showIncharge = coordinators.showTimetableIncharge !== false && (coordinators.timetableIncharge || "TIME TABLE INCHARGE");
+                    const showHod = coordinators.showHod !== false && (coordinators.hod || "HOD");
+                    const showPrincipal = coordinators.showPrincipal !== false && (coordinators.principal || "PRINCIPAL");
+
+                    if (!showIncharge && !showHod && !showPrincipal) return null;
+
+                    return (
+                      <div 
+                        className="faculty-print-signatures"
+                        style={{ display: "flex", justifyContent: "space-between", marginTop: "40px", padding: "0 10px", fontWeight: "900", fontSize: "10pt", color: "#000000", fontFamily: "Arial, sans-serif" }}
+                      >
+                        {showIncharge && <div contentEditable suppressContentEditableWarning style={{ cursor: "text", outline: "none" }} title="Click to edit Incharge signature">{coordinators.timetableIncharge || "TIME TABLE INCHARGE"}</div>}
+                        {showHod && <div contentEditable suppressContentEditableWarning style={{ cursor: "text", outline: "none" }} title="Click to edit HOD signature">{coordinators.hod || "HOD"}</div>}
+                        {showPrincipal && <div contentEditable suppressContentEditableWarning style={{ cursor: "text", outline: "none" }} title="Click to edit Principal signature">{coordinators.principal || "PRINCIPAL"}</div>}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}
@@ -8576,12 +8981,39 @@ th, td {
         document.body
       )}
 
-      {/* Global CSS for Print Optimization */}
+      {/* Global CSS for Print Optimization & In-Place Print Editing */}
       <style>{`
+        /* Live In-Place Print Editing Hover & Focus Cues */
+        .class-print-sheet [contenteditable]:hover,
+        .faculty-print-sheet [contenteditable]:hover {
+          background-color: rgba(56, 189, 248, 0.08) !important;
+          outline: 1.5px dashed #0284c7 !important;
+          cursor: text !important;
+          border-radius: 2px;
+        }
+        .class-print-sheet [contenteditable]:focus,
+        .faculty-print-sheet [contenteditable]:focus {
+          background-color: rgba(56, 189, 248, 0.14) !important;
+          outline: 2px solid #0284c7 !important;
+          cursor: text !important;
+          border-radius: 2px;
+        }
+
         @media print {
           @page {
             size: A4 portrait;
             margin: 8mm 10mm;
+          }
+
+          /* Clear all edit highlights during official print */
+          .class-print-sheet [contenteditable],
+          .class-print-sheet [contenteditable]:hover,
+          .class-print-sheet [contenteditable]:focus,
+          .faculty-print-sheet [contenteditable],
+          .faculty-print-sheet [contenteditable]:hover,
+          .faculty-print-sheet [contenteditable]:focus {
+            outline: none !important;
+            background: transparent !important;
           }
 
           /* Reset root and document */
