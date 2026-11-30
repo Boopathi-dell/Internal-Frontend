@@ -369,20 +369,23 @@ export default function TimetableManager() {
   // Helper to format Faculty with Designation and Department
   const formatFacultyInfo = (facName) => {
     if (!facName || facName === "-") return "-";
+    if (facName.includes("/") && (facName.includes(", AP") || facName.includes(", ASP") || facName.includes(", Prof") || facName.includes(", TA"))) {
+      return facName;
+    }
     let staff = staffList.find(s => isSameFacultyName(s.name, facName));
     const displayName = staff ? staff.name : facName;
     let desig = "AP";
     if (staff && staff.designation) {
       const dLow = staff.designation.toLowerCase().trim();
-      if (dLow.includes("head") || dLow.includes("hod")) {
-        desig = "Prof & Head";
-      } else if (dLow.includes("assistant") || dLow === "ap" || dLow.startsWith("ap/") || dLow.startsWith("ap ")) {
-        desig = "AP";
-      } else if (dLow.includes("associate") || dLow.includes("asp")) {
-        desig = "ASP";
-      } else if (dLow.includes("teaching assistant") || dLow === "ta" || dLow.includes("(ta)") || dLow.includes("ta/")) {
+      if (dLow.includes("teaching") || dLow.includes("(ta)") || dLow === "ta" || dLow.startsWith("ta/") || dLow.startsWith("ta ")) {
         desig = "TA";
-      } else if (dLow === "professor" || dLow === "prof" || dLow.startsWith("prof/") || dLow.startsWith("prof ")) {
+      } else if (dLow.includes("associate") || dLow.includes("asp") || dLow.startsWith("asp/") || dLow.startsWith("asp ")) {
+        desig = "ASP";
+      } else if (dLow.includes("head") || dLow.includes("hod")) {
+        desig = "Prof & Head";
+      } else if (dLow.includes("assistant") || dLow.includes("asst") || dLow === "ap" || dLow.startsWith("ap/") || dLow.startsWith("ap ")) {
+        desig = "AP";
+      } else if (dLow.includes("professor") || dLow.includes("prof") || dLow.startsWith("prof/") || dLow.startsWith("prof ")) {
         desig = "Prof";
       } else {
         desig = staff.designation;
