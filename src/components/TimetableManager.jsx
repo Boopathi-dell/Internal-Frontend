@@ -18,8 +18,14 @@ export default function TimetableManager() {
   // Navigation sub-tabs
   const [activeSubTab, setActiveSubTab] = useState("allocation"); // "allocation", "schedule", "master"
   
-  // Master Filters
-  const [department, setDepartment] = useState("CSE");
+  // Master Filters (Persisted in localStorage so user preferences never reset across logout/login)
+  const [department, setDepartment] = useState(() => {
+    try {
+      return localStorage.getItem("timetable_selected_department") || "CSE";
+    } catch {
+      return "CSE";
+    }
+  });
   const [academicYear, setAcademicYear] = useState(() => {
     try {
       return localStorage.getItem("timetable_selected_academic_year") || "2026-2027";
@@ -27,9 +33,28 @@ export default function TimetableManager() {
       return "2026-2027";
     }
   });
-  const [semesterType, setSemesterType] = useState("Odd"); // "Odd" (Sem 3, 5, 7) or "Even" (Sem 4, 6, 8)
+  const [semesterType, setSemesterType] = useState(() => {
+    try {
+      return localStorage.getItem("timetable_selected_semester_type") || "Even";
+    } catch {
+      return "Even";
+    }
+  });
   const [yearFilter, setYearFilter] = useState("All"); // "All", "II", "III", "IV"
   const [sectionFilter, setSectionFilter] = useState("All"); // "All", "A", "B", "C", "D"
+
+  // Automatically remember active department, academicYear, and semesterType in localStorage
+  useEffect(() => {
+    try {
+      if (department) localStorage.setItem("timetable_selected_department", department);
+    } catch {}
+  }, [department]);
+
+  useEffect(() => {
+    try {
+      if (semesterType) localStorage.setItem("timetable_selected_semester_type", semesterType);
+    } catch {}
+  }, [semesterType]);
 
   // Academic Years List (Preset + Saved in localStorage)
   const [academicYearList, setAcademicYearList] = useState(() => {
@@ -898,6 +923,47 @@ export default function TimetableManager() {
       showAlert("Lock toggle failed: " + (err.response?.data?.error || err.message), "error");
     } finally {
       setLockingSchedule(false);
+    }
+  };
+
+  const [savingSchedule, setSavingSchedule] = useState(false);
+
+  // Explicit Permanent Save of Current Timetable Schedule to Database
+  const handleSaveTimetableSchedule = async () => {
+    if (!timetableSchedule || !timetableSchedule.classes || timetableSchedule.classes.length === 0) {
+      return showAlert("No timetable schedule available to save!", "error");
+    }
+    try {
+      setSavingSchedule(true);
+      const res = await API.post("/api/timetable/schedule/save", {
+        department,
+        academicYear,
+        semesterType,
+        classes: timetableSchedule.classes,
+        isLocked: true
+      });
+
+      if (res.data?.success && res.data?.schedule) {
+        setTimetableSchedule(res.data.schedule);
+        if (res.data.schedule.facultySchedules) {
+          setFacultySchedules(res.data.schedule.facultySchedules);
+        }
+        // Save local fallback backup
+        try {
+          localStorage.setItem(
+            `timetable_backup_${department}_${academicYear}_${semesterType}`,
+            JSON.stringify(res.data.schedule)
+          );
+        } catch {}
+
+        fetchHistory();
+
+        showAlert("💾 Timetable Permanently Saved & Locked! Even after logout, refresh, or login from any device, this exact schedule will load without any changes.", "success");
+      }
+    } catch (err) {
+      showAlert("Save failed: " + (err.response?.data?.error || err.message), "error");
+    } finally {
+      setSavingSchedule(false);
     }
   };
 
@@ -4799,6 +4865,33 @@ th, td {
                   </button>
                 )}
 
+                {/* Permanent Save Timetable Button */}
+                {timetableSchedule && timetableSchedule.classes && timetableSchedule.classes.length > 0 && (
+                  <button 
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={handleSaveTimetableSchedule}
+                    disabled={savingSchedule}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "7px",
+                      background: "linear-gradient(135deg, #10b981, #059669)",
+                      color: "#ffffff",
+                      border: "none",
+                      fontWeight: "800",
+                      padding: "0.5rem 1.15rem",
+                      borderRadius: "8px",
+                      cursor: "pointer",
+                      boxShadow: "0 4px 14px rgba(16, 185, 129, 0.4)"
+                    }}
+                    title="Permanently save and lock this timetable in database (Guaranteed safe across logout & refresh)"
+                  >
+                    {savingSchedule ? <RefreshCw size={16} className="spin" /> : <Save size={16} />}
+                    <span>{savingSchedule ? "Saving..." : "💾 Save Timetable"}</span>
+                  </button>
+                )}
+
                 {/* Finalize / Lock Button */}
                 {timetableSchedule && timetableSchedule.classes && timetableSchedule.classes.length > 0 && (
                   <button 
@@ -4811,14 +4904,14 @@ th, td {
                       gap: "7px",
                       background: timetableSchedule.isLocked 
                         ? "rgba(239, 68, 68, 0.15)" 
-                        : "linear-gradient(135deg, #10b981, #059669)",
+                        : "linear-gradient(135deg, #6366f1, #8b5cf6)",
                       color: timetableSchedule.isLocked ? "#ef4444" : "#ffffff",
                       border: timetableSchedule.isLocked ? "1px solid rgba(239, 68, 68, 0.4)" : "none",
                       fontWeight: "700",
                       padding: "0.5rem 1.1rem",
                       borderRadius: "8px",
                       cursor: "pointer",
-                      boxShadow: timetableSchedule.isLocked ? "none" : "0 4px 14px rgba(16, 185, 129, 0.35)"
+                      boxShadow: timetableSchedule.isLocked ? "none" : "0 4px 14px rgba(99, 102, 241, 0.35)"
                     }}
                     title={timetableSchedule.isLocked ? "Click to unlock this timetable for editing/generating" : "Click to finalize & protect this timetable"}
                   >
@@ -4854,7 +4947,7 @@ th, td {
                   <div>
                     <h2 style={{ margin: 0, fontSize: "1.4rem", fontWeight: "800", color: "var(--text-color)", display: "flex", alignItems: "center", gap: "10px" }}>
                       Class Schedule: {currentClassSchedule.year} Year - Section {currentClassSchedule.section}
-                      {timetableSchedule?.isLocked && (
+                      {timetableSchedule?.isLocked ? (
                         <span style={{
                           fontSize: "0.75rem",
                           padding: "3px 10px",
@@ -4867,7 +4960,22 @@ th, td {
                           gap: "4px",
                           fontWeight: "800"
                         }}>
-                          🔒 FINALIZED / OFFICIAL
+                          🔒 FINALIZED & SAVED IN DB
+                        </span>
+                      ) : (
+                        <span style={{
+                          fontSize: "0.75rem",
+                          padding: "3px 10px",
+                          borderRadius: "6px",
+                          background: "rgba(99, 102, 241, 0.15)",
+                          color: "#818cf8",
+                          border: "1px solid rgba(99, 102, 241, 0.4)",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "4px",
+                          fontWeight: "800"
+                        }}>
+                          💾 ACTIVE SCHEDULE (Click Save to Protect)
                         </span>
                       )}
                     </h2>
