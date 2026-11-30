@@ -5,7 +5,7 @@ import {
   Calendar, Clock, Users, BookOpen, Sparkles, CheckCircle2, 
   AlertTriangle, RefreshCw, Plus, Trash2, Edit3, Save, Download, 
   Printer, Filter, Search, Layers, ChevronRight, UserCheck, X,
-  Lock, Unlock, History, FileText, Table, ChevronDown
+  Lock, Unlock, History, FileText, Table, ChevronDown, Eye, ArrowLeft
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import headerLogo from "../assets/logo image.jpg";
@@ -246,6 +246,8 @@ export default function TimetableManager() {
   const [historyList, setHistoryList] = useState([]);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [lockingSchedule, setLockingSchedule] = useState(false);
+  const [previewHistoryItem, setPreviewHistoryItem] = useState(null);
+  const [previewHistoryClassKey, setPreviewHistoryClassKey] = useState("");
 
   // Period Timings Configuration States (Admin Controlled)
   const [periodTimings, setPeriodTimings] = useState(() => {
@@ -927,11 +929,60 @@ export default function TimetableManager() {
           setSelectedClassKey(res.data.schedule.classes[0].classKey);
         }
         setShowHistoryModal(false);
+        setPreviewHistoryItem(null);
         fetchHistory();
       }
     } catch (err) {
       showAlert("Restore failed: " + (err.response?.data?.error || err.message), "error");
     }
+  };
+
+  // Helper: Calculate total free slots, theory hours, and lab hours across all classes in a history version
+  const getHistoryVersionStats = (ver) => {
+    let totalSlots = 0;
+    let freeSlots = 0;
+    let labSlots = 0;
+    let theorySlots = 0;
+    (ver?.classes || []).forEach(cls => {
+      DAYS.forEach(day => {
+        const daySlots = cls.days?.[day] || [];
+        daySlots.forEach(s => {
+          totalSlots++;
+          const isFree = !s || s.type === "Free" || s.subjectCode === "FREE" || (s.shortName || "").toUpperCase() === "FREE" || (s.shortName || "").toUpperCase() === "TUT";
+          if (isFree) {
+            freeSlots++;
+          } else if (s.type === "Lab" || s.type === "Laboratory") {
+            labSlots++;
+          } else {
+            theorySlots++;
+          }
+        });
+      });
+    });
+    return { totalSlots, freeSlots, labSlots, theorySlots };
+  };
+
+  // Helper: Calculate free slots, theory, and lab hours for a specific class in a history version
+  const getHistoryClassStats = (cls) => {
+    let totalSlots = 0;
+    let freeSlots = 0;
+    let labSlots = 0;
+    let theorySlots = 0;
+    DAYS.forEach(day => {
+      const daySlots = cls?.days?.[day] || [];
+      daySlots.forEach(s => {
+        totalSlots++;
+        const isFree = !s || s.type === "Free" || s.subjectCode === "FREE" || (s.shortName || "").toUpperCase() === "FREE" || (s.shortName || "").toUpperCase() === "TUT";
+        if (isFree) {
+          freeSlots++;
+        } else if (s.type === "Lab" || s.type === "Laboratory") {
+          labSlots++;
+        } else {
+          theorySlots++;
+        }
+      });
+    });
+    return { totalSlots, freeSlots, labSlots, theorySlots };
   };
 
   // 7. Delete Historical Version
@@ -940,6 +991,9 @@ export default function TimetableManager() {
     try {
       await API.delete(`/api/timetable/history/${versionId}`);
       showAlert("Historical version removed.");
+      if (previewHistoryItem?._id === versionId) {
+        setPreviewHistoryItem(null);
+      }
       fetchHistory();
     } catch (err) {
       showAlert("Delete failed: " + (err.response?.data?.error || err.message), "error");
@@ -6903,161 +6957,542 @@ th, td {
       {/* ============================================================== */}
       {/* VERSION HISTORY MODAL (OPTION A - RESTORE PREVIOUS TIMETABLES) */}
       {/* ============================================================== */}
-      {showHistoryModal && (
-        <div style={{
-          position: "fixed",
-          inset: 0,
-          background: "rgba(0, 0, 0, 0.78)",
-          backdropFilter: "blur(8px)",
-          display: "flex",
-          justifyContent: "center",
-          alignItems: "center",
-          zIndex: 10001,
-          padding: "1.5rem"
-        }}>
-          <div style={{
-            background: "var(--card-bg, #1e293b)",
-            borderRadius: "16px",
-            width: "100%",
-            maxWidth: "680px",
-            maxHeight: "85vh",
-            overflow: "hidden",
-            display: "flex",
-            flexDirection: "column",
-            boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.6)",
-            border: "1px solid var(--border-color, rgba(255, 255, 255, 0.12))"
-          }}>
-            {/* Header */}
-            <div style={{
-              padding: "1.25rem 1.5rem",
-              borderBottom: "1px solid var(--border-color, rgba(255, 255, 255, 0.1))",
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              background: "rgba(255, 255, 255, 0.02)"
-            }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                <History size={22} style={{ color: "#818cf8" }} />
-                <div>
-                  <h3 style={{ margin: 0, fontSize: "1.2rem", fontWeight: "800", color: "var(--text-color)" }}>
-                    📜 Timetable Version History
-                  </h3>
-                  <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                    Department of {department} | {academicYear} | {semesterType} Semester
-                  </span>
-                </div>
-              </div>
-              <button 
-                onClick={() => setShowHistoryModal(false)}
-                className="btn btn-secondary"
-                style={{ padding: "6px", borderRadius: "8px", border: "none", cursor: "pointer" }}
-              >
-                <X size={18} />
-              </button>
-            </div>
+      {showHistoryModal && (() => {
+        const previewOverallStats = previewHistoryItem ? getHistoryVersionStats(previewHistoryItem) : null;
+        const previewSelectedClass = previewHistoryItem 
+          ? (previewHistoryItem.classes?.find(c => c.classKey === previewHistoryClassKey) || previewHistoryItem.classes?.[0]) 
+          : null;
+        const previewClassStats = previewSelectedClass ? getHistoryClassStats(previewSelectedClass) : null;
 
-            {/* List */}
-            <div style={{ padding: "1.25rem 1.5rem", overflowY: "auto", flex: 1, display: "flex", flexDirection: "column", gap: "12px" }}>
-              {historyList.length === 0 ? (
-                <div style={{ textAlign: "center", padding: "2.5rem 1rem", color: "var(--text-muted)" }}>
-                  <History size={42} style={{ opacity: 0.3, marginBottom: "0.75rem" }} />
-                  <p style={{ margin: 0, fontWeight: "700", fontSize: "1rem" }}>No saved history versions yet.</p>
-                  <span style={{ fontSize: "0.8rem", display: "block", marginTop: "4px", maxWidth: "420px", margin: "4px auto 0" }}>
-                    Whenever you generate a new timetable, your previous schedule is automatically archived here so you never lose it!
-                  </span>
-                </div>
-              ) : (
-                historyList.map((ver, idx) => (
-                  <div key={ver._id} style={{
-                    padding: "1rem 1.25rem",
-                    borderRadius: "12px",
-                    background: "rgba(255, 255, 255, 0.03)",
-                    border: "1px solid var(--border-color, rgba(255, 255, 255, 0.08))",
+        return (
+          <div style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0, 0, 0, 0.78)",
+            backdropFilter: "blur(8px)",
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            zIndex: 10001,
+            padding: "1rem"
+          }}>
+            <div style={{
+              background: "var(--card-bg, #1e293b)",
+              borderRadius: "16px",
+              width: "100%",
+              maxWidth: previewHistoryItem ? "1180px" : "720px",
+              maxHeight: previewHistoryItem ? "92vh" : "85vh",
+              overflow: "hidden",
+              display: "flex",
+              flexDirection: "column",
+              boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.6)",
+              border: "1px solid var(--border-color, rgba(255, 255, 255, 0.12))",
+              transition: "max-width 0.22s ease"
+            }}>
+              {previewHistoryItem ? (
+                /* ===================== PREVIEW MODE ===================== */
+                <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
+                  {/* Preview Top Header */}
+                  <div style={{
+                    padding: "1rem 1.5rem",
+                    borderBottom: "1px solid var(--border-color, rgba(255, 255, 255, 0.1))",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: "1rem",
+                    flexWrap: "wrap",
+                    background: "rgba(99, 102, 241, 0.06)"
+                  }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                      <button
+                        onClick={() => setPreviewHistoryItem(null)}
+                        className="btn btn-secondary"
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "5px",
+                          fontSize: "0.82rem",
+                          padding: "6px 12px",
+                          borderRadius: "8px"
+                        }}
+                        title="Back to all saved versions"
+                      >
+                        <ArrowLeft size={15} />
+                        <span>Back to List</span>
+                      </button>
+
+                      <div>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                          <span style={{ fontWeight: "800", fontSize: "1.05rem", color: "var(--text-color)" }}>
+                            👁️ Preview: {previewHistoryItem.versionName || "Saved Version"}
+                          </span>
+                          {previewOverallStats && (
+                            previewOverallStats.freeSlots === 0 ? (
+                              <span style={{
+                                fontSize: "0.75rem",
+                                padding: "2px 8px",
+                                borderRadius: "6px",
+                                background: "rgba(16, 185, 129, 0.2)",
+                                color: "#34d399",
+                                fontWeight: "800",
+                                border: "1px solid rgba(16, 185, 129, 0.4)"
+                              }}>
+                                🎉 0 Free Slots (100% Full)
+                              </span>
+                            ) : (
+                              <span style={{
+                                fontSize: "0.75rem",
+                                padding: "2px 8px",
+                                borderRadius: "6px",
+                                background: "rgba(239, 68, 68, 0.2)",
+                                color: "#f87171",
+                                fontWeight: "800",
+                                border: "1px solid rgba(239, 68, 68, 0.4)"
+                              }}>
+                                ⚠️ {previewOverallStats.freeSlots} Free Slots Total
+                              </span>
+                            )
+                          )}
+                        </div>
+                        <span style={{ fontSize: "0.75rem", color: "var(--text-muted)", display: "block", marginTop: "2px" }}>
+                          Saved: {new Date(previewHistoryItem.generatedAt).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+                          {" • "}{previewHistoryItem.classes?.length || 0} Classes Included
+                        </span>
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                      <button
+                        onClick={() => handleRestoreVersion(previewHistoryItem._id)}
+                        className="btn btn-primary"
+                        style={{
+                          fontSize: "0.85rem",
+                          fontWeight: "800",
+                          padding: "7px 18px",
+                          borderRadius: "8px",
+                          background: "linear-gradient(135deg, #10b981, #059669)",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          boxShadow: "0 4px 14px rgba(16, 185, 129, 0.35)",
+                          border: "none",
+                          color: "#fff",
+                          cursor: "pointer"
+                        }}
+                      >
+                        <RefreshCw size={15} />
+                        <span>Restore This Version</span>
+                      </button>
+
+                      <button 
+                        onClick={() => { setPreviewHistoryItem(null); setShowHistoryModal(false); }}
+                        className="btn btn-secondary"
+                        style={{ padding: "6px", borderRadius: "8px", border: "none", cursor: "pointer" }}
+                      >
+                        <X size={18} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Class Selector Bar */}
+                  <div style={{
+                    padding: "0.75rem 1.5rem",
+                    background: "rgba(255, 255, 255, 0.02)",
+                    borderBottom: "1px solid var(--border-color, rgba(255, 255, 255, 0.08))",
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
                     gap: "1rem",
                     flexWrap: "wrap"
                   }}>
-                    <div>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                        <span style={{ fontWeight: "800", fontSize: "0.95rem", color: "var(--text-color)" }}>
-                          {ver.versionName || `Version ${historyList.length - idx}`}
-                        </span>
-                        {ver.isLocked && (
-                          <span style={{ fontSize: "0.7rem", padding: "2px 6px", borderRadius: "4px", background: "rgba(16, 185, 129, 0.2)", color: "#10b981", fontWeight: "700" }}>
-                            🔒 Finalized
-                          </span>
-                        )}
-                      </div>
-                      <span style={{ fontSize: "0.75rem", color: "var(--text-muted)", display: "block", marginTop: "3px" }}>
-                        Generated: {new Date(ver.generatedAt).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}
-                        {" • "}{ver.classes?.length || 0} Classes Included
-                      </span>
-                    </div>
-
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                      <button
-                        onClick={() => handleRestoreVersion(ver._id)}
-                        className="btn btn-primary"
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                      <label style={{ fontSize: "0.82rem", fontWeight: "700", color: "var(--text-muted)" }}>
+                        Select Class to View:
+                      </label>
+                      <select
+                        value={previewHistoryClassKey || (previewSelectedClass?.classKey || "")}
+                        onChange={(e) => setPreviewHistoryClassKey(e.target.value)}
+                        className="form-control"
                         style={{
-                          fontSize: "0.8rem",
+                          padding: "6px 12px",
+                          fontSize: "0.85rem",
                           fontWeight: "700",
-                          padding: "6px 14px",
                           borderRadius: "8px",
-                          background: "linear-gradient(135deg, #6366f1, #8b5cf6)",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "5px"
+                          border: "1px solid rgba(99, 102, 241, 0.4)",
+                          background: "var(--card-bg, #1e293b)",
+                          color: "var(--text-color)",
+                          minWidth: "240px"
                         }}
                       >
-                        <RefreshCw size={13} />
-                        <span>Restore</span>
-                      </button>
-
-                      <button
-                        onClick={() => handleDeleteHistoryVersion(ver._id)}
-                        className="btn btn-secondary"
-                        style={{
-                          fontSize: "0.8rem",
-                          padding: "6px 10px",
-                          borderRadius: "8px",
-                          color: "#ef4444",
-                          borderColor: "rgba(239, 68, 68, 0.3)"
-                        }}
-                        title="Delete this history version"
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                        {(previewHistoryItem.classes || []).map(cls => {
+                          const clsStats = getHistoryClassStats(cls);
+                          return (
+                            <option key={cls.classKey} value={cls.classKey}>
+                              {cls.year} Year - Section {cls.section} ({clsStats.freeSlots === 0 ? "✅ 0 Free" : `⚠️ ${clsStats.freeSlots} Free`})
+                            </option>
+                          );
+                        })}
+                      </select>
                     </div>
+
+                    {previewClassStats && (
+                      <div style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "0.78rem", flexWrap: "wrap" }}>
+                        <span style={{ color: "#818cf8", fontWeight: "700", background: "rgba(99, 102, 241, 0.12)", padding: "3px 8px", borderRadius: "6px" }}>
+                          📘 Theory: {previewClassStats.theorySlots} hrs
+                        </span>
+                        <span style={{ color: "#c084fc", fontWeight: "700", background: "rgba(168, 85, 247, 0.12)", padding: "3px 8px", borderRadius: "6px" }}>
+                          🧪 Lab: {previewClassStats.labSlots} hrs
+                        </span>
+                        <span style={{
+                          color: previewClassStats.freeSlots === 0 ? "#34d399" : "#f87171",
+                          background: previewClassStats.freeSlots === 0 ? "rgba(16, 185, 129, 0.15)" : "rgba(239, 68, 68, 0.15)",
+                          fontWeight: "800",
+                          padding: "3px 8px",
+                          borderRadius: "6px"
+                        }}>
+                          {previewClassStats.freeSlots === 0 ? "🎉 0 Free Slots" : `⚠️ ${previewClassStats.freeSlots} Free Slots`}
+                        </span>
+                      </div>
+                    )}
                   </div>
-                ))
+
+                  {/* Timetable Schedule Grid */}
+                  <div style={{ padding: "1.25rem 1.5rem", overflowY: "auto", flex: 1 }}>
+                    {previewSelectedClass ? (
+                      <div className="table-container" style={{ overflowX: "auto" }}>
+                        <table className="admin-table" style={{ borderCollapse: "separate", borderSpacing: "4px", width: "100%" }}>
+                          <thead>
+                            <tr>
+                              <th style={{ width: "100px", textAlign: "center" }}>Day / Period</th>
+                              {PERIODS.map(p => (
+                                <th key={p} style={{ textAlign: "center", minWidth: "125px" }}>
+                                  <div style={{ fontWeight: "800" }}>Period {p}</div>
+                                  <div style={{ fontSize: "0.68rem", fontWeight: "600", opacity: 0.85, color: "#818cf8" }}>
+                                    {periodTimings[p] || DEFAULT_PERIOD_TIMINGS[p]}
+                                  </div>
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {DAYS.map(day => {
+                              const daySlots = previewSelectedClass.days?.[day] || [];
+                              return (
+                                <tr key={day}>
+                                  <td style={{ fontWeight: "800", color: "#818cf8", textAlign: "center", background: "rgba(99, 102, 241, 0.05)" }}>
+                                    {day}
+                                  </td>
+                                  {daySlots.map((slot, sIdx) => {
+                                    const isLab = slot?.type === "Lab" || slot?.type === "Laboratory";
+                                    const isFree = !slot || slot.type === "Free" || slot.subjectCode === "FREE" || (slot.shortName || "").toUpperCase() === "FREE" || (slot.shortName || "").toUpperCase() === "TUT";
+
+                                    return (
+                                      <td
+                                        key={sIdx}
+                                        style={{
+                                          padding: "8px",
+                                          textAlign: "center",
+                                          borderRadius: "8px",
+                                          background: isFree 
+                                            ? "rgba(255, 255, 255, 0.015)" 
+                                            : isLab 
+                                              ? "rgba(168, 85, 247, 0.12)" 
+                                              : "rgba(99, 102, 241, 0.12)",
+                                          border: isFree 
+                                            ? "1px dashed rgba(255, 255, 255, 0.12)" 
+                                            : isLab 
+                                              ? "1px solid rgba(168, 85, 247, 0.3)" 
+                                              : "1px solid rgba(99, 102, 241, 0.3)",
+                                          minHeight: "56px"
+                                        }}
+                                      >
+                                        {slot?.isPinned && (
+                                          <span
+                                            title="Pinned Institutional Slot"
+                                            style={{
+                                              display: "inline-block",
+                                              fontSize: "0.65rem",
+                                              background: "rgba(168, 85, 247, 0.25)",
+                                              border: "1px solid rgba(168, 85, 247, 0.5)",
+                                              borderRadius: "4px",
+                                              padding: "1px 3px",
+                                              marginBottom: "2px"
+                                            }}
+                                          >
+                                            📌
+                                          </span>
+                                        )}
+                                        {isFree ? (
+                                          <div style={{ color: "var(--text-muted)", fontSize: "0.75rem", fontStyle: "italic", padding: "4px 0" }}>
+                                            Free
+                                          </div>
+                                        ) : (
+                                          <div>
+                                            <div style={{ fontWeight: "800", fontSize: "0.88rem", color: isLab ? "#c084fc" : "#818cf8", display: "flex", alignItems: "center", justifyContent: "center", gap: "4px" }}>
+                                              <span>{slot.shortName || slot.subjectCode}</span>
+                                              {slot.isTraining && <span title="Training" style={{ fontSize: "0.7rem" }}>🎯</span>}
+                                            </div>
+                                            <div style={{ fontSize: "0.72rem", color: "var(--text-color)", opacity: 0.9, marginTop: "2px" }}>
+                                              {slot.facultyName || "-"}
+                                            </div>
+                                            <div style={{ fontSize: "0.65rem", color: "var(--text-muted)", marginTop: "2px" }}>
+                                              {slot.room || (isLab ? "Lab" : "LH-1")}
+                                            </div>
+                                          </div>
+                                        )}
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <div style={{ textAlign: "center", padding: "2.5rem 1rem", color: "var(--text-muted)" }}>
+                        No class schedule found for this section.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Preview Footer */}
+                  <div style={{
+                    padding: "1rem 1.5rem",
+                    borderTop: "1px solid var(--border-color, rgba(255, 255, 255, 0.1))",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    background: "rgba(0, 0, 0, 0.15)",
+                    flexWrap: "wrap",
+                    gap: "10px"
+                  }}>
+                    <button
+                      onClick={() => setPreviewHistoryItem(null)}
+                      className="btn btn-secondary"
+                      style={{ fontSize: "0.85rem", padding: "6px 16px", borderRadius: "8px", display: "inline-flex", alignItems: "center", gap: "6px" }}
+                    >
+                      <ArrowLeft size={14} />
+                      <span>Back to All Versions</span>
+                    </button>
+
+                    <button
+                      onClick={() => handleRestoreVersion(previewHistoryItem._id)}
+                      className="btn btn-primary"
+                      style={{
+                        fontSize: "0.85rem",
+                        fontWeight: "800",
+                        padding: "7px 20px",
+                        borderRadius: "8px",
+                        background: "linear-gradient(135deg, #10b981, #059669)",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
+                        boxShadow: "0 4px 14px rgba(16, 185, 129, 0.35)",
+                        border: "none",
+                        color: "#fff",
+                        cursor: "pointer"
+                      }}
+                    >
+                      <RefreshCw size={14} />
+                      <span>Restore This Version</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                /* ===================== LIST MODE ===================== */
+                <>
+                  {/* Header */}
+                  <div style={{
+                    padding: "1.25rem 1.5rem",
+                    borderBottom: "1px solid var(--border-color, rgba(255, 255, 255, 0.1))",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    background: "rgba(255, 255, 255, 0.02)"
+                  }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                      <History size={22} style={{ color: "#818cf8" }} />
+                      <div>
+                        <h3 style={{ margin: 0, fontSize: "1.2rem", fontWeight: "800", color: "var(--text-color)" }}>
+                          📜 Timetable Version History
+                        </h3>
+                        <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                          Department of {department} | {academicYear} | {semesterType} Semester
+                        </span>
+                      </div>
+                    </div>
+                    <button 
+                      onClick={() => setShowHistoryModal(false)}
+                      className="btn btn-secondary"
+                      style={{ padding: "6px", borderRadius: "8px", border: "none", cursor: "pointer" }}
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
+
+                  {/* List */}
+                  <div style={{ padding: "1.25rem 1.5rem", overflowY: "auto", flex: 1, display: "flex", flexDirection: "column", gap: "12px" }}>
+                    {historyList.length === 0 ? (
+                      <div style={{ textAlign: "center", padding: "2.5rem 1rem", color: "var(--text-muted)" }}>
+                        <History size={42} style={{ opacity: 0.3, marginBottom: "0.75rem" }} />
+                        <p style={{ margin: 0, fontWeight: "700", fontSize: "1rem" }}>No saved history versions yet.</p>
+                        <span style={{ fontSize: "0.8rem", display: "block", marginTop: "4px", maxWidth: "420px", margin: "4px auto 0" }}>
+                          Whenever you generate a new timetable, your previous schedule is automatically archived here so you never lose it!
+                        </span>
+                      </div>
+                    ) : (
+                      historyList.map((ver, idx) => {
+                        const verStats = getHistoryVersionStats(ver);
+                        const isZeroFree = verStats.freeSlots === 0;
+
+                        return (
+                          <div key={ver._id} style={{
+                            padding: "1rem 1.25rem",
+                            borderRadius: "12px",
+                            background: "rgba(255, 255, 255, 0.03)",
+                            border: isZeroFree 
+                              ? "1px solid rgba(16, 185, 129, 0.35)" 
+                              : "1px solid var(--border-color, rgba(255, 255, 255, 0.08))",
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: "1rem",
+                            flexWrap: "wrap"
+                          }}>
+                            <div>
+                              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                                <span style={{ fontWeight: "800", fontSize: "0.95rem", color: "var(--text-color)" }}>
+                                  {ver.versionName || `Version ${historyList.length - idx}`}
+                                </span>
+                                {ver.isLocked && (
+                                  <span style={{ fontSize: "0.7rem", padding: "2px 6px", borderRadius: "4px", background: "rgba(16, 185, 129, 0.2)", color: "#10b981", fontWeight: "700" }}>
+                                    🔒 Finalized
+                                  </span>
+                                )}
+                                {isZeroFree ? (
+                                  <span style={{
+                                    fontSize: "0.72rem",
+                                    padding: "2px 8px",
+                                    borderRadius: "6px",
+                                    background: "rgba(16, 185, 129, 0.2)",
+                                    color: "#34d399",
+                                    fontWeight: "800",
+                                    border: "1px solid rgba(16, 185, 129, 0.4)"
+                                  }}>
+                                    🎉 0 Free Slots (100% Full)
+                                  </span>
+                                ) : (
+                                  <span style={{
+                                    fontSize: "0.72rem",
+                                    padding: "2px 8px",
+                                    borderRadius: "6px",
+                                    background: "rgba(239, 68, 68, 0.18)",
+                                    color: "#f87171",
+                                    fontWeight: "800",
+                                    border: "1px solid rgba(239, 68, 68, 0.35)"
+                                  }}>
+                                    ⚠️ {verStats.freeSlots} Free Slots
+                                  </span>
+                                )}
+                              </div>
+                              <span style={{ fontSize: "0.75rem", color: "var(--text-muted)", display: "block", marginTop: "4px" }}>
+                                Generated: {new Date(ver.generatedAt).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+                                {" • "}{ver.classes?.length || 0} Classes Included
+                                {" • "}{verStats.theorySlots}h Theory / {verStats.labSlots}h Lab
+                              </span>
+                            </div>
+
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                              <button
+                                onClick={() => {
+                                  setPreviewHistoryItem(ver);
+                                  setPreviewHistoryClassKey(ver.classes?.[0]?.classKey || "");
+                                }}
+                                className="btn btn-secondary"
+                                style={{
+                                  fontSize: "0.8rem",
+                                  fontWeight: "700",
+                                  padding: "6px 12px",
+                                  borderRadius: "8px",
+                                  color: "#818cf8",
+                                  borderColor: "rgba(99, 102, 241, 0.35)",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "5px",
+                                  cursor: "pointer"
+                                }}
+                                title="Preview this version's timetable schedule"
+                              >
+                                <Eye size={13} />
+                                <span>Preview</span>
+                              </button>
+
+                              <button
+                                onClick={() => handleRestoreVersion(ver._id)}
+                                className="btn btn-primary"
+                                style={{
+                                  fontSize: "0.8rem",
+                                  fontWeight: "700",
+                                  padding: "6px 14px",
+                                  borderRadius: "8px",
+                                  background: "linear-gradient(135deg, #6366f1, #8b5cf6)",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "5px"
+                                }}
+                              >
+                                <RefreshCw size={13} />
+                                <span>Restore</span>
+                              </button>
+
+                              <button
+                                onClick={() => handleDeleteHistoryVersion(ver._id)}
+                                className="btn btn-secondary"
+                                style={{
+                                  fontSize: "0.8rem",
+                                  padding: "6px 10px",
+                                  borderRadius: "8px",
+                                  color: "#ef4444",
+                                  borderColor: "rgba(239, 68, 68, 0.3)"
+                                }}
+                                title="Delete this history version"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Footer */}
+                  <div style={{
+                    padding: "1rem 1.5rem",
+                    borderTop: "1px solid var(--border-color, rgba(255, 255, 255, 0.1))",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    background: "rgba(0, 0, 0, 0.15)"
+                  }}>
+                    <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                      Click <strong>Preview</strong> to inspect a version's full timetable before restoring it.
+                    </span>
+                    <button
+                      className="btn btn-secondary"
+                      onClick={() => setShowHistoryModal(false)}
+                      style={{ fontSize: "0.85rem", padding: "6px 16px", borderRadius: "8px" }}
+                    >
+                      Close
+                    </button>
+                  </div>
+                </>
               )}
             </div>
-
-            {/* Footer */}
-            <div style={{
-              padding: "1rem 1.5rem",
-              borderTop: "1px solid var(--border-color, rgba(255, 255, 255, 0.1))",
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              background: "rgba(0, 0, 0, 0.15)"
-            }}>
-              <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                Restoring a version will set it as your active timetable schedule.
-              </span>
-              <button
-                className="btn btn-secondary"
-                onClick={() => setShowHistoryModal(false)}
-                style={{ fontSize: "0.85rem", padding: "6px 16px", borderRadius: "8px" }}
-              >
-                Close
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ============================================================== */}
       {/* PERIOD TIMINGS CONFIGURATION MODAL (ADMIN CONTROLLED)          */}
