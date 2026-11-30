@@ -5,8 +5,9 @@ import {
   Calendar, Clock, Users, BookOpen, Sparkles, CheckCircle2, 
   AlertTriangle, RefreshCw, Plus, Trash2, Edit3, Save, Download, 
   Printer, Filter, Search, Layers, ChevronRight, UserCheck, X,
-  Lock, Unlock, History
+  Lock, Unlock, History, FileText, Table, ChevronDown
 } from "lucide-react";
+import * as XLSX from "xlsx";
 import headerLogo from "../assets/logo image.jpg";
 import { DEFAULT_PERIOD_TIMINGS } from "../constants/timetableDefaults";
 
@@ -214,6 +215,20 @@ export default function TimetableManager() {
   const [printClassSelection, setPrintClassSelection] = useState("CURRENT"); // "ALL" or specific classKey or "CURRENT"
   const [showFacultyPrintModal, setShowFacultyPrintModal] = useState(false);
   const [printFacultySelection, setPrintFacultySelection] = useState("CURRENT"); // "ALL_ACTIVE", "ALL_STAFF", specific faculty name or "CURRENT"
+  const [showWordMenu, setShowWordMenu] = useState(false);
+  const [showExcelMenu, setShowExcelMenu] = useState(false);
+
+  // Close export menus on click outside
+  useEffect(() => {
+    const handleCloseExportMenus = (e) => {
+      if (!e.target.closest(".export-menu-dropdown")) {
+        setShowWordMenu(false);
+        setShowExcelMenu(false);
+      }
+    };
+    document.addEventListener("click", handleCloseExportMenus);
+    return () => document.removeEventListener("click", handleCloseExportMenus);
+  }, []);
 
   // Sync body class for clean multi-page printing
   useEffect(() => {
@@ -2290,6 +2305,859 @@ export default function TimetableManager() {
     return staffList.length > 0 ? [staffList[0].name] : [];
   }, [printFacultySelection, activeStaffList, staffList, selectedFacultyView]);
 
+  // ==========================================
+  // 1. CLASS TIMETABLE EXCEL EXPORT (.xlsx)
+  // ==========================================
+  const handleExportClassExcel = (selection = "CURRENT") => {
+    try {
+      const classes = selection === "ALL" ? (timetableSchedule?.classes || []) : [currentClassSchedule].filter(Boolean);
+      if (!classes.length) {
+        return showAlert("No class schedule available to export", "error");
+      }
+
+      const wb = XLSX.utils.book_new();
+
+      classes.forEach(cls => {
+        const yrClean = String(cls.year || "").replace(/ Year/i, "").trim();
+        const secClean = String(cls.section || "A").trim();
+        let sheetName = `${yrClean}-${secClean}`.replace(/[:\\/?*\[\]]/g, "_").slice(0, 31);
+        if (wb.SheetNames.includes(sheetName)) {
+          sheetName = `${sheetName}_${Math.floor(Math.random() * 100)}`.slice(0, 31);
+        }
+
+        const wsData = [];
+        wsData.push(["MUTHAYAMMAL ENGINEERING COLLEGE (AUTONOMOUS)"]);
+        wsData.push(["DEPARTMENT OF COMPUTER SCIENCE AND ENGINEERING"]);
+        wsData.push([`CLASS TIME TABLE - ${semesterType.toUpperCase()} SEMESTER [${academicYear}]`]);
+        wsData.push([]);
+        wsData.push([
+          `Year/Sem/Sec: ${cls.year}/${getRomanSem(cls.year, semesterType)}/${cls.section}`,
+          "",
+          "",
+          "",
+          `HALL NO: ${hallNumbers[cls.classKey] || "LH-1"}`,
+          "",
+          "",
+          "",
+          `IQAC: ${iqacNumber || "MEC/IQAC/2026 - 27/CSE/006"}`
+        ]);
+        wsData.push([]);
+
+        // Grid Header
+        wsData.push([
+          "Day / Hour",
+          "1",
+          "2",
+          "-",
+          "3",
+          "4",
+          "-",
+          "5",
+          "6",
+          "7"
+        ]);
+        wsData.push([
+          "Day / Time",
+          periodTimings[1] || "09:10-10:05",
+          periodTimings[2] || "10:05-11:00",
+          periodTimings.teaBreak || "11:00-11:15",
+          periodTimings[3] || "11:15-12:10",
+          periodTimings[4] || "12:10-01:00",
+          periodTimings.lunchBreak || "01:00-01:45",
+          periodTimings[5] || "01:45-02:40",
+          periodTimings[6] || "02:40-03:35",
+          periodTimings[7] || "03:35-04:30"
+        ]);
+
+        const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+        const shortDays = ["MON", "TUE", "WED", "THU", "FRI"];
+        days.forEach((day, dIdx) => {
+          const daySlots = cls.days?.[day] || [];
+          const getSlotText = (p) => {
+            const s = daySlots.find(item => item.period === p);
+            if (!s || s.type === "Free" || s.subjectCode === "FREE" || (s.shortName || "").toUpperCase() === "FREE" || (s.shortName || "").toUpperCase() === "TUT" || (s.shortName || "").toUpperCase() === "MENTOR") return "";
+            return s.shortName || s.subjectCode || "";
+          };
+
+          wsData.push([
+            shortDays[dIdx],
+            getSlotText(1),
+            getSlotText(2),
+            dIdx === 0 ? "BREAK" : "",
+            getSlotText(3),
+            getSlotText(4),
+            dIdx === 0 ? "LUNCH BREAK" : "",
+            getSlotText(5),
+            getSlotText(6),
+            getSlotText(7)
+          ]);
+        });
+
+        wsData.push([]);
+        wsData.push(["COURSE & FACULTY ALLOCATION DETAILS"]);
+        wsData.push(["S.No", "Course Code", "Course Name", "Abbreviation", "Faculty Name, Designation & Dept"]);
+
+        const clsAllocs = allocations.filter(a => {
+          const yrMatch = isSameYear(a.year, cls.year);
+          const secMatch = !a.section || a.section === "All" || a.section === cls.section;
+          return yrMatch && secMatch;
+        });
+
+        const seenCodes = new Set();
+        const uniqueClsAllocs = clsAllocs.filter(a => {
+          const code = (a.subjectCode || a.code || "").trim().toUpperCase();
+          if (!code) return true;
+          if (seenCodes.has(code)) return false;
+          seenCodes.add(code);
+          return true;
+        });
+
+        uniqueClsAllocs.forEach((a, idx) => {
+          const facStr = a.facultyNames && a.facultyNames.length > 0
+            ? a.facultyNames.map(f => formatFacultyInfo(f)).join(", ")
+            : (a.facultyName ? formatFacultyInfo(a.facultyName) : "-");
+
+          wsData.push([
+            idx + 1,
+            a.subjectCode || "",
+            a.subjectName || "",
+            a.shortName || a.subjectCode || "",
+            facStr
+          ]);
+        });
+
+        wsData.push([]);
+        wsData.push(["Class Advisor", classAdvisors[cls.classKey] ? formatFacultyInfo(classAdvisors[cls.classKey]) : "-"]);
+        wsData.push(["Exam Coordinator", coordinators.examCoordinator || "Mrs.M.Logapriya, AP/CSE"]);
+        wsData.push(["Placement Coordinator", coordinators.placementCoordinator || "Mrs.M.Buvaneswari, AP/CSE"]);
+        wsData.push(["Time Table Incharge", coordinators.timetableIncharge || "TIME TABLE INCHARGE"]);
+        wsData.push(["HOD", coordinators.hod || "HOD"]);
+
+        const ws = XLSX.utils.aoa_to_sheet(wsData);
+        ws["!cols"] = [
+          { wch: 14 },
+          { wch: 18 },
+          { wch: 25 },
+          { wch: 14 },
+          { wch: 18 },
+          { wch: 18 },
+          { wch: 15 },
+          { wch: 18 },
+          { wch: 18 },
+          { wch: 18 }
+        ];
+
+        XLSX.utils.book_append_sheet(wb, ws, sheetName);
+      });
+
+      const fileName = selection === "ALL"
+        ? `CSE_All_Classes_Timetable_${academicYear.replace(/[^a-zA-Z0-9]/g, "_")}.xlsx`
+        : `${(classes[0].year || "Class").replace(/\s+/g, "_")}_Sec_${classes[0].section || "A"}_Timetable.xlsx`;
+
+      XLSX.writeFile(wb, fileName);
+      showAlert(`Downloaded Excel: ${fileName}`);
+    } catch (err) {
+      console.error("Excel Export Error:", err);
+      showAlert("Failed to export Excel: " + err.message, "error");
+    }
+  };
+
+  // ==========================================
+  // 2. CLASS TIMETABLE WORD EXPORT (.doc)
+  // ==========================================
+  const handleExportClassWord = (selection = "CURRENT") => {
+    try {
+      const classes = selection === "ALL" ? (timetableSchedule?.classes || []) : [currentClassSchedule].filter(Boolean);
+      if (!classes.length) {
+        return showAlert("No class schedule available to export", "error");
+      }
+
+      let htmlContent = `
+<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+<head>
+<meta charset='utf-8'>
+<title>Class Timetable</title>
+<!--[if gte mso 9]>
+<xml>
+<w:WordDocument>
+<w:View>Print</w:View>
+<w:Zoom>100</w:Zoom>
+<w:DoNotOptimizeForBrowser/>
+</w:WordDocument>
+</xml>
+<![endif]-->
+<style>
+@page Section1 {
+  size: 841.9pt 595.3pt;
+  mso-page-orientation: landscape;
+  margin: 12mm 12mm 12mm 12mm;
+  mso-header-margin: 10mm;
+  mso-footer-margin: 10mm;
+}
+div.Section1 {
+  page: Section1;
+}
+body {
+  font-family: Arial, sans-serif;
+  color: #000000;
+  background: #ffffff;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin-top: 6px;
+  margin-bottom: 8px;
+}
+th, td {
+  border: 1px solid #000000;
+  padding: 4px 6px;
+  font-size: 8.5pt;
+  text-align: center;
+  vertical-align: middle;
+}
+.header-iqac { text-align: right; font-size: 9pt; font-weight: bold; }
+.header-collg { text-align: center; font-size: 13pt; font-weight: 900; letter-spacing: 0.5px; }
+.header-dept { text-align: center; font-size: 11pt; font-weight: 800; }
+.header-tt { text-align: center; font-size: 12pt; font-weight: 900; text-decoration: underline; margin: 2px 0; }
+.header-sem { text-align: center; font-size: 10pt; font-weight: bold; font-style: italic; text-decoration: underline; margin-bottom: 6px; }
+.page-break { page-break-before: always; mso-break-type: section-break; }
+</style>
+</head>
+<body>
+<div class="Section1">
+`;
+
+      classes.forEach((cls, cIdx) => {
+        const clsAllocs = allocations.filter(a => {
+          const yrMatch = isSameYear(a.year, cls.year);
+          const secMatch = !a.section || a.section === "All" || a.section === cls.section;
+          return yrMatch && secMatch;
+        });
+
+        const seenCodes = new Set();
+        const uniqueClsAllocs = clsAllocs.filter(a => {
+          const code = (a.subjectCode || a.code || "").trim().toUpperCase();
+          if (!code) return true;
+          if (seenCodes.has(code)) return false;
+          seenCodes.add(code);
+          return true;
+        });
+
+        if (cIdx > 0) {
+          htmlContent += `<div class="page-break"></div>`;
+        }
+
+        htmlContent += `
+<div style="margin-bottom: 20px;">
+  <div class="header-iqac">${iqacNumber || "MEC/IQAC/2026 - 27/CSE/006"}</div>
+  <div class="header-collg">MUTHAYAMMAL ENGINEERING COLLEGE (AUTONOMOUS)</div>
+  <div class="header-dept">DEPARTMENT OF COMPUTER SCIENCE AND ENGINEERING</div>
+  <div class="header-tt">CLASS TIME TABLE</div>
+  <div class="header-sem">${semesterType.toUpperCase()} SEMESTER - Academic Year [${academicYear}]</div>
+
+  <table style="border: none; margin-bottom: 4px;">
+    <tr style="border: none;">
+      <td style="border: none; text-align: left; font-weight: bold; font-size: 10pt;">
+        Year/Sem/Sec: ${cls.year}/${getRomanSem(cls.year, semesterType)}/${cls.section}
+      </td>
+      <td style="border: none; text-align: right; font-weight: bold; font-size: 10pt;">
+        HALL NO: ${hallNumbers[cls.classKey] || "LH-1"}
+      </td>
+    </tr>
+  </table>
+
+  <!-- Timetable Grid -->
+  <table>
+    <thead>
+      <tr style="background: #f1f5f9;">
+        <th rowspan="2" style="width: 60px; font-weight: bold;">Hour /<br/>Time /<br/>Day</th>
+        <th style="font-weight: bold; width: 75px;">1</th>
+        <th style="font-weight: bold; width: 75px;">2</th>
+        <th style="font-weight: bold; width: 28px;">-</th>
+        <th style="font-weight: bold; width: 75px;">3</th>
+        <th style="font-weight: bold; width: 75px;">4</th>
+        <th style="font-weight: bold; width: 28px;">-</th>
+        <th style="font-weight: bold; width: 75px;">5</th>
+        <th style="font-weight: bold; width: 75px;">6</th>
+        <th style="font-weight: bold; width: 75px;">7</th>
+      </tr>
+      <tr style="background: #f1f5f9; font-size: 7pt;">
+        <th>(${periodTimings[1] || "09:10-10:05"})</th>
+        <th>(${periodTimings[2] || "10:05-11:00"})</th>
+        <th>(${periodTimings.teaBreak || "11:00-11:15"})</th>
+        <th>(${periodTimings[3] || "11:15-12:10"})</th>
+        <th>(${periodTimings[4] || "12:10-01:00"})</th>
+        <th>(${periodTimings.lunchBreak || "01:00-01:45"})</th>
+        <th>(${periodTimings[5] || "01:45-02:40"})</th>
+        <th>(${periodTimings[6] || "02:40-03:35"})</th>
+        <th>(${periodTimings[7] || "03:35-04:30"})</th>
+      </tr>
+    </thead>
+    <tbody>
+`;
+
+        const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+        const shortDays = ["MON", "TUE", "WED", "THU", "FRI"];
+        days.forEach((day, dIdx) => {
+          const daySlots = cls.days?.[day] || [];
+          const getSlotText = (p) => {
+            const s = daySlots.find(item => item.period === p);
+            if (!s || s.type === "Free" || s.subjectCode === "FREE" || (s.shortName || "").toUpperCase() === "FREE" || (s.shortName || "").toUpperCase() === "TUT" || (s.shortName || "").toUpperCase() === "MENTOR") return "";
+            return s.shortName || s.subjectCode || "";
+          };
+
+          htmlContent += `
+      <tr style="height: 32px;">
+        <td style="font-weight: bold; background: #f8fafc;">${shortDays[dIdx]}</td>
+        <td style="font-weight: bold;">${getSlotText(1)}</td>
+        <td style="font-weight: bold;">${getSlotText(2)}</td>
+        ${dIdx === 0 ? `<td rowspan="5" style="font-weight: bold; font-size: 8pt; writing-mode: vertical-rl; transform: rotate(180deg); mso-rotate: 90; letter-spacing: 3px;">BREAK</td>` : ""}
+        <td style="font-weight: bold;">${getSlotText(3)}</td>
+        <td style="font-weight: bold;">${getSlotText(4)}</td>
+        ${dIdx === 0 ? `<td rowspan="5" style="font-weight: bold; font-size: 8pt; writing-mode: vertical-rl; transform: rotate(180deg); mso-rotate: 90; letter-spacing: 2px;">LUNCH BREAK</td>` : ""}
+        <td style="font-weight: bold;">${getSlotText(5)}</td>
+        <td style="font-weight: bold;">${getSlotText(6)}</td>
+        <td style="font-weight: bold;">${getSlotText(7)}</td>
+      </tr>
+`;
+        });
+
+        htmlContent += `
+    </tbody>
+  </table>
+
+  <!-- Allocation Details Table -->
+  <table>
+    <thead>
+      <tr style="background: #f1f5f9;">
+        <th rowspan="2" style="width: 35px;">S.No</th>
+        <th colspan="2">Course</th>
+        <th>Faculty</th>
+      </tr>
+      <tr style="background: #f1f5f9;">
+        <th>Code & Title</th>
+        <th style="width: 85px;">Abbr</th>
+        <th>Name/Designation/Department</th>
+      </tr>
+    </thead>
+    <tbody>
+`;
+
+        uniqueClsAllocs.forEach((a, idx) => {
+          const facStr = a.facultyNames && a.facultyNames.length > 0
+            ? a.facultyNames.map(f => formatFacultyInfo(f)).join(", ")
+            : (a.facultyName ? formatFacultyInfo(a.facultyName) : "-");
+
+          htmlContent += `
+      <tr>
+        <td>${idx + 1}</td>
+        <td style="text-align: left; padding-left: 8px; font-weight: bold;">${a.subjectCode === a.subjectName ? a.subjectCode : `${a.subjectCode} - ${a.subjectName}`}</td>
+        <td style="font-weight: bold;">${a.shortName || a.subjectCode}</td>
+        <td style="text-align: left; padding-left: 8px;">${facStr}</td>
+      </tr>
+`;
+        });
+
+        htmlContent += `
+      <tr>
+        <td colspan="3" style="text-align: right; font-weight: bold; padding-right: 12px;">Class Advisor</td>
+        <td style="text-align: left; padding-left: 8px; font-weight: bold;">${classAdvisors[cls.classKey] ? formatFacultyInfo(classAdvisors[cls.classKey]) : "-"}</td>
+      </tr>
+      <tr>
+        <td colspan="3" style="text-align: right; font-weight: bold; padding-right: 12px;">Exam Coordinator</td>
+        <td style="text-align: left; padding-left: 8px; font-weight: bold;">${coordinators.examCoordinator || "Mrs.M.Logapriya, AP/CSE"}</td>
+      </tr>
+      <tr>
+        <td colspan="3" style="text-align: right; font-weight: bold; padding-right: 12px;">Placement Coordinator</td>
+        <td style="text-align: left; padding-left: 8px; font-weight: bold;">${coordinators.placementCoordinator || "Mrs.M.Buvaneswari, AP/CSE"}</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- Bottom Signatures -->
+  <table style="border: none; margin-top: 18px; width: 100%;">
+    <tr style="border: none;">
+      <td style="border: none; text-align: left; font-weight: bold; font-size: 9.5pt; width: 33%;">
+        Time Table Incharge
+      </td>
+      <td style="border: none; text-align: center; font-weight: bold; font-size: 9.5pt; width: 33%;">
+        HOD
+      </td>
+      <td style="border: none; text-align: right; font-weight: bold; font-size: 9.5pt; width: 33%;">
+        Principal
+      </td>
+    </tr>
+  </table>
+</div>
+`;
+      });
+
+      htmlContent += `
+</div>
+</body>
+</html>
+`;
+
+      const blob = new Blob(['\ufeff' + htmlContent], {
+        type: 'application/msword;charset=utf-8'
+      });
+
+      const fileName = selection === "ALL"
+        ? `CSE_All_Classes_Timetable_${academicYear.replace(/[^a-zA-Z0-9]/g, "_")}.doc`
+        : `${(classes[0].year || "Class").replace(/\s+/g, "_")}_Sec_${classes[0].section || "A"}_Timetable.doc`;
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      showAlert(`Downloaded Word: ${fileName}`);
+    } catch (err) {
+      console.error("Word Export Error:", err);
+      showAlert("Failed to export Word: " + err.message, "error");
+    }
+  };
+
+  // ==========================================
+  // 3. FACULTY ROUTINE EXCEL EXPORT (.xlsx)
+  // ==========================================
+  const handleExportFacultyExcel = (selection = "CURRENT") => {
+    try {
+      const facNames = selection === "ALL_ACTIVE" || selection === "ALL"
+        ? facultyListToPrint
+        : [selectedFacultyView || staffList[0]?.name].filter(Boolean);
+
+      if (!facNames.length) {
+        return showAlert("No faculty routine available to export", "error");
+      }
+
+      const wb = XLSX.utils.book_new();
+
+      facNames.forEach(facName => {
+        let facAllocs = allocations.filter(a => a.facultyNames && a.facultyNames.some(fn => isSameFacultyName(fn, facName)));
+        if (facAllocs.length === 0 && timetableSchedule?.classes) {
+          const extractedMap = {};
+          timetableSchedule.classes.forEach(cls => {
+            DAYS.forEach(d => {
+              (cls.days?.[d] || []).forEach(slot => {
+                if (!slot || slot.type === "Free" || slot.subjectCode === "FREE") return;
+                const facs = slot.facultyNames && slot.facultyNames.length > 0 ? slot.facultyNames : (slot.facultyName ? [slot.facultyName] : []);
+                if (facs.some(fn => isSameFacultyName(fn, facName))) {
+                  const key = `${cls.classKey}_${slot.subjectCode}`;
+                  if (!extractedMap[key]) {
+                    extractedMap[key] = {
+                      year: cls.year,
+                      section: cls.section,
+                      subjectCode: slot.subjectCode,
+                      subjectName: slot.subjectName || slot.shortName,
+                      shortName: slot.shortName,
+                      type: slot.type || "Theory",
+                      hoursPerWeek: 0,
+                      facultyNames: [facName]
+                    };
+                  }
+                  extractedMap[key].hoursPerWeek++;
+                }
+              });
+            });
+          });
+          facAllocs = Object.values(extractedMap);
+        }
+
+        const theoryList = facAllocs.filter(a => !(a.type || "").toLowerCase().includes("lab"));
+        const labList = facAllocs.filter(a => (a.type || "").toLowerCase().includes("lab"));
+        const totalTheoryH = theoryList.reduce((s, a) => s + (Number(a.hoursPerWeek) || 0), 0);
+        const totalLabH = labList.reduce((s, a) => s + (Number(a.hoursPerWeek) || 0), 0);
+        const totalH = totalTheoryH + totalLabH;
+
+        const staffObj = staffList.find(s => isSameFacultyName(s.name, facName));
+
+        let sheetName = facName.replace(/^(Mr\.|Mrs\.|Dr\.|Prof\.)\s*/i, "").trim().replace(/[:\\/?*\[\]]/g, "_").slice(0, 31);
+        if (wb.SheetNames.includes(sheetName)) {
+          sheetName = `${sheetName}_${Math.floor(Math.random() * 100)}`.slice(0, 31);
+        }
+
+        const wsData = [];
+        wsData.push(["MUTHAYAMMAL ENGINEERING COLLEGE (AUTONOMOUS)"]);
+        wsData.push(["DEPARTMENT OF COMPUTER SCIENCE AND ENGINEERING"]);
+        wsData.push([`INDIVIDUAL FACULTY ROUTINE & WORKLOAD - ${semesterType.toUpperCase()} SEMESTER [${academicYear}]`]);
+        wsData.push([]);
+        wsData.push([`Faculty Name: ${facName}`, "", `Designation: ${staffObj?.designation || "Assistant Professor"}`, "", `Department: ${staffObj?.department || department || "CSE"}`]);
+        wsData.push([`Workload: Theory: ${totalTheoryH} Hours | Lab: ${totalLabH} Hours | Total: ${totalH} Hours/Week`]);
+        wsData.push([]);
+
+        // Grid
+        wsData.push(["Day / Hour", "1", "2", "-", "3", "4", "-", "5", "6", "7"]);
+        wsData.push([
+          "Day / Time",
+          periodTimings[1] || "09:10-10:05",
+          periodTimings[2] || "10:05-11:00",
+          periodTimings.teaBreak || "11:00-11:15",
+          periodTimings[3] || "11:15-12:10",
+          periodTimings[4] || "12:10-01:00",
+          periodTimings.lunchBreak || "01:00-01:45",
+          periodTimings[5] || "01:45-02:40",
+          periodTimings[6] || "02:40-03:35",
+          periodTimings[7] || "03:35-04:30"
+        ]);
+
+        const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+        const shortDays = ["MON", "TUE", "WED", "THU", "FRI"];
+        days.forEach((day, dIdx) => {
+          const getSlotText = (p) => {
+            const s = getFacultySlot(facName, day, p);
+            if (!s || !s.occupied) return "Free";
+            const cName = s.classKey || "";
+            const sub = s.shortName || s.subjectCode || "";
+            return `${cName} ${sub}`.trim();
+          };
+
+          wsData.push([
+            shortDays[dIdx],
+            getSlotText(1),
+            getSlotText(2),
+            dIdx === 0 ? "BREAK" : "",
+            getSlotText(3),
+            getSlotText(4),
+            dIdx === 0 ? "LUNCH BREAK" : "",
+            getSlotText(5),
+            getSlotText(6),
+            getSlotText(7)
+          ]);
+        });
+
+        wsData.push([]);
+        wsData.push(["ASSIGNED COURSES & WORKLOAD BREAKDOWN"]);
+        wsData.push(["Type", "Branch / Year / Sec", "Course Code & Name", "Hours / Week"]);
+
+        theoryList.forEach(t => {
+          wsData.push([
+            "Theory",
+            `B.E/${t.year}/${getRomanSem(t.year, semesterType)}/CSE-${t.section}`,
+            `${t.subjectCode} - ${t.subjectName}`,
+            t.hoursPerWeek || 0
+          ]);
+        });
+        labList.forEach(l => {
+          wsData.push([
+            "Laboratory",
+            `B.E/${l.year}/${getRomanSem(l.year, semesterType)}/CSE-${l.section}`,
+            `${l.subjectCode} - ${l.subjectName}`,
+            l.hoursPerWeek || 0
+          ]);
+        });
+
+        wsData.push([]);
+        wsData.push(["Faculty Signature", "", "", "HOD Signature"]);
+
+        const ws = XLSX.utils.aoa_to_sheet(wsData);
+        ws["!cols"] = [
+          { wch: 14 },
+          { wch: 18 },
+          { wch: 18 },
+          { wch: 14 },
+          { wch: 18 },
+          { wch: 18 },
+          { wch: 15 },
+          { wch: 18 },
+          { wch: 18 },
+          { wch: 18 }
+        ];
+
+        XLSX.utils.book_append_sheet(wb, ws, sheetName);
+      });
+
+      const fileName = selection === "ALL_ACTIVE" || selection === "ALL"
+        ? `CSE_All_Faculty_Routines_${academicYear.replace(/[^a-zA-Z0-9]/g, "_")}.xlsx`
+        : `${(facNames[0] || "Faculty").replace(/\s+/g, "_")}_Routine.xlsx`;
+
+      XLSX.writeFile(wb, fileName);
+      showAlert(`Downloaded Faculty Excel: ${fileName}`);
+    } catch (err) {
+      console.error("Faculty Excel Export Error:", err);
+      showAlert("Failed to export faculty excel: " + err.message, "error");
+    }
+  };
+
+  // ==========================================
+  // 4. FACULTY ROUTINE WORD EXPORT (.doc)
+  // ==========================================
+  const handleExportFacultyWord = (selection = "CURRENT") => {
+    try {
+      const facNames = selection === "ALL_ACTIVE" || selection === "ALL"
+        ? facultyListToPrint
+        : [selectedFacultyView || staffList[0]?.name].filter(Boolean);
+
+      if (!facNames.length) {
+        return showAlert("No faculty routine available to export", "error");
+      }
+
+      let htmlContent = `
+<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+<head>
+<meta charset='utf-8'>
+<title>Faculty Routine</title>
+<!--[if gte mso 9]>
+<xml>
+<w:WordDocument>
+<w:View>Print</w:View>
+<w:Zoom>100</w:Zoom>
+<w:DoNotOptimizeForBrowser/>
+</w:WordDocument>
+</xml>
+<![endif]-->
+<style>
+@page Section1 {
+  size: 841.9pt 595.3pt;
+  mso-page-orientation: landscape;
+  margin: 12mm 12mm 12mm 12mm;
+  mso-header-margin: 10mm;
+  mso-footer-margin: 10mm;
+}
+div.Section1 {
+  page: Section1;
+}
+body {
+  font-family: Arial, sans-serif;
+  color: #000000;
+  background: #ffffff;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin-top: 6px;
+  margin-bottom: 8px;
+}
+th, td {
+  border: 1px solid #000000;
+  padding: 4px 6px;
+  font-size: 8.5pt;
+  text-align: center;
+  vertical-align: middle;
+}
+.header-iqac { text-align: right; font-size: 9pt; font-weight: bold; }
+.header-collg { text-align: center; font-size: 13pt; font-weight: 900; }
+.header-dept { text-align: center; font-size: 11pt; font-weight: 800; }
+.header-tt { text-align: center; font-size: 12pt; font-weight: 900; text-decoration: underline; margin: 2px 0; }
+.header-sem { text-align: center; font-size: 10pt; font-weight: bold; font-style: italic; text-decoration: underline; margin-bottom: 6px; }
+.page-break { page-break-before: always; mso-break-type: section-break; }
+</style>
+</head>
+<body>
+<div class="Section1">
+`;
+
+      facNames.forEach((facName, fIdx) => {
+        let facAllocs = allocations.filter(a => a.facultyNames && a.facultyNames.some(fn => isSameFacultyName(fn, facName)));
+        if (facAllocs.length === 0 && timetableSchedule?.classes) {
+          const extractedMap = {};
+          timetableSchedule.classes.forEach(cls => {
+            DAYS.forEach(d => {
+              (cls.days?.[d] || []).forEach(slot => {
+                if (!slot || slot.type === "Free" || slot.subjectCode === "FREE") return;
+                const facs = slot.facultyNames && slot.facultyNames.length > 0 ? slot.facultyNames : (slot.facultyName ? [slot.facultyName] : []);
+                if (facs.some(fn => isSameFacultyName(fn, facName))) {
+                  const key = `${cls.classKey}_${slot.subjectCode}`;
+                  if (!extractedMap[key]) {
+                    extractedMap[key] = {
+                      year: cls.year,
+                      section: cls.section,
+                      subjectCode: slot.subjectCode,
+                      subjectName: slot.subjectName || slot.shortName,
+                      shortName: slot.shortName,
+                      type: slot.type || "Theory",
+                      hoursPerWeek: 0,
+                      facultyNames: [facName]
+                    };
+                  }
+                  extractedMap[key].hoursPerWeek++;
+                }
+              });
+            });
+          });
+          facAllocs = Object.values(extractedMap);
+        }
+
+        const theoryList = facAllocs.filter(a => !(a.type || "").toLowerCase().includes("lab"));
+        const labList = facAllocs.filter(a => (a.type || "").toLowerCase().includes("lab"));
+        const totalTheoryH = theoryList.reduce((s, a) => s + (Number(a.hoursPerWeek) || 0), 0);
+        const totalLabH = labList.reduce((s, a) => s + (Number(a.hoursPerWeek) || 0), 0);
+        const totalH = totalTheoryH + totalLabH;
+
+        const staffObj = staffList.find(s => isSameFacultyName(s.name, facName));
+
+        if (fIdx > 0) {
+          htmlContent += `<div class="page-break"></div>`;
+        }
+
+        htmlContent += `
+<div style="margin-bottom: 20px;">
+  <div class="header-iqac">${iqacNumber || "MEC/IQAC/2026 - 27/CSE/006"}</div>
+  <div class="header-collg">MUTHAYAMMAL ENGINEERING COLLEGE (AUTONOMOUS)</div>
+  <div class="header-dept">DEPARTMENT OF COMPUTER SCIENCE AND ENGINEERING</div>
+  <div class="header-tt">INDIVIDUAL FACULTY ROUTINE & WORKLOAD</div>
+  <div class="header-sem">${semesterType.toUpperCase()} SEMESTER - Academic Year [${academicYear}]</div>
+
+  <table style="border: none; margin-bottom: 4px;">
+    <tr style="border: none;">
+      <td style="border: none; text-align: left; font-weight: bold; font-size: 10pt;">
+        Faculty: ${facName} (${staffObj?.designation || "AP"}/${staffObj?.department || "CSE"})
+      </td>
+      <td style="border: none; text-align: right; font-weight: bold; font-size: 10pt;">
+        Workload: ${totalH} Hours/Week (Theory: ${totalTheoryH}h | Lab: ${totalLabH}h)
+      </td>
+    </tr>
+  </table>
+
+  <!-- Routine Grid -->
+  <table>
+    <thead>
+      <tr style="background: #f1f5f9;">
+        <th rowspan="2" style="width: 60px; font-weight: bold;">Hour /<br/>Day</th>
+        <th style="font-weight: bold; width: 75px;">1</th>
+        <th style="font-weight: bold; width: 75px;">2</th>
+        <th style="font-weight: bold; width: 28px;">-</th>
+        <th style="font-weight: bold; width: 75px;">3</th>
+        <th style="font-weight: bold; width: 75px;">4</th>
+        <th style="font-weight: bold; width: 28px;">-</th>
+        <th style="font-weight: bold; width: 75px;">5</th>
+        <th style="font-weight: bold; width: 75px;">6</th>
+        <th style="font-weight: bold; width: 75px;">7</th>
+      </tr>
+      <tr style="background: #f1f5f9; font-size: 7pt;">
+        <th>(${periodTimings[1] || "09:10-10:05"})</th>
+        <th>(${periodTimings[2] || "10:05-11:00"})</th>
+        <th>(${periodTimings.teaBreak || "11:00-11:15"})</th>
+        <th>(${periodTimings[3] || "11:15-12:10"})</th>
+        <th>(${periodTimings[4] || "12:10-01:00"})</th>
+        <th>(${periodTimings.lunchBreak || "01:00-01:45"})</th>
+        <th>(${periodTimings[5] || "01:45-02:40"})</th>
+        <th>(${periodTimings[6] || "02:40-03:35"})</th>
+        <th>(${periodTimings[7] || "03:35-04:30"})</th>
+      </tr>
+    </thead>
+    <tbody>
+`;
+
+        const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+        const shortDays = ["MON", "TUE", "WED", "THU", "FRI"];
+        days.forEach((day, dIdx) => {
+          const getSlotText = (p) => {
+            const s = getFacultySlot(facName, day, p);
+            if (!s || !s.occupied) return "";
+            const cName = s.classKey || "";
+            const sub = s.shortName || s.subjectCode || "";
+            return `${cName} ${sub}`.trim();
+          };
+
+          htmlContent += `
+      <tr style="height: 32px;">
+        <td style="font-weight: bold; background: #f8fafc;">${shortDays[dIdx]}</td>
+        <td style="font-weight: bold;">${getSlotText(1)}</td>
+        <td style="font-weight: bold;">${getSlotText(2)}</td>
+        ${dIdx === 0 ? `<td rowspan="5" style="font-weight: bold; font-size: 8pt; writing-mode: vertical-rl; transform: rotate(180deg); mso-rotate: 90; letter-spacing: 3px;">BREAK</td>` : ""}
+        <td style="font-weight: bold;">${getSlotText(3)}</td>
+        <td style="font-weight: bold;">${getSlotText(4)}</td>
+        ${dIdx === 0 ? `<td rowspan="5" style="font-weight: bold; font-size: 8pt; writing-mode: vertical-rl; transform: rotate(180deg); mso-rotate: 90; letter-spacing: 2px;">LUNCH BREAK</td>` : ""}
+        <td style="font-weight: bold;">${getSlotText(5)}</td>
+        <td style="font-weight: bold;">${getSlotText(6)}</td>
+        <td style="font-weight: bold;">${getSlotText(7)}</td>
+      </tr>
+`;
+        });
+
+        htmlContent += `
+    </tbody>
+  </table>
+
+  <!-- Theory & Lab Breakdown -->
+  <table>
+    <thead>
+      <tr style="background: #f1f5f9;">
+        <th style="width: 100px;">Type</th>
+        <th>Branch / Year / Sec</th>
+        <th>Course Code & Title</th>
+        <th style="width: 90px;">Hours / Week</th>
+      </tr>
+    </thead>
+    <tbody>
+`;
+
+        theoryList.forEach(t => {
+          htmlContent += `
+      <tr>
+        <td style="font-weight: bold;">Theory</td>
+        <td>B.E/${t.year}/${getRomanSem(t.year, semesterType)}/CSE-${t.section}</td>
+        <td style="text-align: left; padding-left: 8px;">${t.subjectCode} - ${t.subjectName}</td>
+        <td style="font-weight: bold;">${t.hoursPerWeek || 0}</td>
+      </tr>
+`;
+        });
+
+        labList.forEach(l => {
+          htmlContent += `
+      <tr>
+        <td style="font-weight: bold;">Laboratory</td>
+        <td>B.E/${l.year}/${getRomanSem(l.year, semesterType)}/CSE-${l.section}</td>
+        <td style="text-align: left; padding-left: 8px;">${l.subjectCode} - ${l.subjectName}</td>
+        <td style="font-weight: bold;">${l.hoursPerWeek || 0}</td>
+      </tr>
+`;
+        });
+
+        htmlContent += `
+    </tbody>
+  </table>
+
+  <!-- Bottom Signatures -->
+  <table style="border: none; margin-top: 24px; width: 100%;">
+    <tr style="border: none;">
+      <td style="border: none; text-align: left; font-weight: bold; font-size: 10pt; width: 50%;">
+        Staff Signature
+      </td>
+      <td style="border: none; text-align: right; font-weight: bold; font-size: 10pt; width: 50%;">
+        HOD
+      </td>
+    </tr>
+  </table>
+</div>
+`;
+      });
+
+      htmlContent += `
+</div>
+</body>
+</html>
+`;
+
+      const blob = new Blob(['\ufeff' + htmlContent], {
+        type: 'application/msword;charset=utf-8'
+      });
+
+      const fileName = selection === "ALL_ACTIVE" || selection === "ALL"
+        ? `CSE_All_Faculty_Routines_${academicYear.replace(/[^a-zA-Z0-9]/g, "_")}.doc`
+        : `${(facNames[0] || "Faculty").replace(/\s+/g, "_")}_Routine.doc`;
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      showAlert(`Downloaded Faculty Word: ${fileName}`);
+    } catch (err) {
+      console.error("Faculty Word Export Error:", err);
+      showAlert("Failed to export faculty word: " + err.message, "error");
+    }
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
       {/* Alert Banner */}
@@ -3428,6 +4296,152 @@ export default function TimetableManager() {
                       <Printer size={16} />
                       <span>🌟 Print ALL Classes ({timetableSchedule?.classes?.length || 0})</span>
                     </button>
+
+                    {/* Class Word Export Dropdown */}
+                    <div className="export-menu-dropdown" style={{ position: "relative", display: "inline-block" }}>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowWordMenu(prev => !prev);
+                          setShowExcelMenu(false);
+                        }}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          background: "linear-gradient(135deg, #1e40af, #3b82f6)",
+                          color: "#ffffff",
+                          fontWeight: "700",
+                          padding: "0.5rem 1rem",
+                          borderRadius: "8px",
+                          boxShadow: "0 4px 14px rgba(59, 130, 246, 0.35)",
+                          border: "none",
+                          cursor: "pointer"
+                        }}
+                        title="Download Timetable in Microsoft Word (.doc) format"
+                      >
+                        <FileText size={16} />
+                        <span>Word</span>
+                        <ChevronDown size={14} />
+                      </button>
+                      {showWordMenu && (
+                        <div style={{
+                          position: "absolute",
+                          top: "calc(100% + 4px)",
+                          left: 0,
+                          background: "#1e293b",
+                          border: "1px solid #334155",
+                          borderRadius: "8px",
+                          boxShadow: "0 10px 25px rgba(0,0,0,0.5)",
+                          zIndex: 100,
+                          minWidth: "210px",
+                          overflow: "hidden",
+                          padding: "4px"
+                        }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowWordMenu(false);
+                              handleExportClassWord("CURRENT");
+                            }}
+                            style={{ width: "100%", padding: "8px 12px", textAlign: "left", background: "none", border: "none", color: "#f8fafc", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px", fontSize: "0.82rem", borderRadius: "4px" }}
+                            onMouseEnter={e => e.currentTarget.style.background = "rgba(59, 130, 246, 0.2)"}
+                            onMouseLeave={e => e.currentTarget.style.background = "none"}
+                          >
+                            <FileText size={14} color="#60a5fa" />
+                            <span>Current Class (.doc)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowWordMenu(false);
+                              handleExportClassWord("ALL");
+                            }}
+                            style={{ width: "100%", padding: "8px 12px", textAlign: "left", background: "none", border: "none", color: "#f8fafc", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px", fontSize: "0.82rem", borderRadius: "4px" }}
+                            onMouseEnter={e => e.currentTarget.style.background = "rgba(59, 130, 246, 0.2)"}
+                            onMouseLeave={e => e.currentTarget.style.background = "none"}
+                          >
+                            <Download size={14} color="#60a5fa" />
+                            <span>All Classes ({timetableSchedule?.classes?.length || 0} Pages)</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Class Excel Export Dropdown */}
+                    <div className="export-menu-dropdown" style={{ position: "relative", display: "inline-block" }}>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowExcelMenu(prev => !prev);
+                          setShowWordMenu(false);
+                        }}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          background: "linear-gradient(135deg, #15803d, #22c55e)",
+                          color: "#ffffff",
+                          fontWeight: "700",
+                          padding: "0.5rem 1rem",
+                          borderRadius: "8px",
+                          boxShadow: "0 4px 14px rgba(34, 197, 94, 0.35)",
+                          border: "none",
+                          cursor: "pointer"
+                        }}
+                        title="Download Timetable in Microsoft Excel (.xlsx) format"
+                      >
+                        <Table size={16} />
+                        <span>Excel</span>
+                        <ChevronDown size={14} />
+                      </button>
+                      {showExcelMenu && (
+                        <div style={{
+                          position: "absolute",
+                          top: "calc(100% + 4px)",
+                          left: 0,
+                          background: "#1e293b",
+                          border: "1px solid #334155",
+                          borderRadius: "8px",
+                          boxShadow: "0 10px 25px rgba(0,0,0,0.5)",
+                          zIndex: 100,
+                          minWidth: "220px",
+                          overflow: "hidden",
+                          padding: "4px"
+                        }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowExcelMenu(false);
+                              handleExportClassExcel("CURRENT");
+                            }}
+                            style={{ width: "100%", padding: "8px 12px", textAlign: "left", background: "none", border: "none", color: "#f8fafc", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px", fontSize: "0.82rem", borderRadius: "4px" }}
+                            onMouseEnter={e => e.currentTarget.style.background = "rgba(34, 197, 94, 0.2)"}
+                            onMouseLeave={e => e.currentTarget.style.background = "none"}
+                          >
+                            <Table size={14} color="#4ade80" />
+                            <span>Current Class (.xlsx)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowExcelMenu(false);
+                              handleExportClassExcel("ALL");
+                            }}
+                            style={{ width: "100%", padding: "8px 12px", textAlign: "left", background: "none", border: "none", color: "#f8fafc", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px", fontSize: "0.82rem", borderRadius: "4px" }}
+                            onMouseEnter={e => e.currentTarget.style.background = "rgba(34, 197, 94, 0.2)"}
+                            onMouseLeave={e => e.currentTarget.style.background = "none"}
+                          >
+                            <Download size={14} color="#4ade80" />
+                            <span>All Classes (Multi-Sheet .xlsx)</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 ) : (
                   <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
@@ -3480,6 +4494,152 @@ export default function TimetableManager() {
                       <Printer size={16} />
                       <span>🌟 Print ALL Faculty Routines ({activeStaffList.length || staffList.length})</span>
                     </button>
+
+                    {/* Faculty Word Export Dropdown */}
+                    <div className="export-menu-dropdown" style={{ position: "relative", display: "inline-block" }}>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowWordMenu(prev => !prev);
+                          setShowExcelMenu(false);
+                        }}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          background: "linear-gradient(135deg, #1e40af, #3b82f6)",
+                          color: "#ffffff",
+                          fontWeight: "700",
+                          padding: "0.5rem 1rem",
+                          borderRadius: "8px",
+                          boxShadow: "0 4px 14px rgba(59, 130, 246, 0.35)",
+                          border: "none",
+                          cursor: "pointer"
+                        }}
+                        title="Download Faculty Routine in Word (.doc) format"
+                      >
+                        <FileText size={16} />
+                        <span>Word</span>
+                        <ChevronDown size={14} />
+                      </button>
+                      {showWordMenu && (
+                        <div style={{
+                          position: "absolute",
+                          top: "calc(100% + 4px)",
+                          left: 0,
+                          background: "#1e293b",
+                          border: "1px solid #334155",
+                          borderRadius: "8px",
+                          boxShadow: "0 10px 25px rgba(0,0,0,0.5)",
+                          zIndex: 100,
+                          minWidth: "220px",
+                          overflow: "hidden",
+                          padding: "4px"
+                        }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowWordMenu(false);
+                              handleExportFacultyWord("CURRENT");
+                            }}
+                            style={{ width: "100%", padding: "8px 12px", textAlign: "left", background: "none", border: "none", color: "#f8fafc", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px", fontSize: "0.82rem", borderRadius: "4px" }}
+                            onMouseEnter={e => e.currentTarget.style.background = "rgba(59, 130, 246, 0.2)"}
+                            onMouseLeave={e => e.currentTarget.style.background = "none"}
+                          >
+                            <FileText size={14} color="#60a5fa" />
+                            <span>Current Faculty Routine (.doc)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowWordMenu(false);
+                              handleExportFacultyWord("ALL_ACTIVE");
+                            }}
+                            style={{ width: "100%", padding: "8px 12px", textAlign: "left", background: "none", border: "none", color: "#f8fafc", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px", fontSize: "0.82rem", borderRadius: "4px" }}
+                            onMouseEnter={e => e.currentTarget.style.background = "rgba(59, 130, 246, 0.2)"}
+                            onMouseLeave={e => e.currentTarget.style.background = "none"}
+                          >
+                            <Download size={14} color="#60a5fa" />
+                            <span>All Active Faculty ({activeStaffList.length || staffList.length} Routines)</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Faculty Excel Export Dropdown */}
+                    <div className="export-menu-dropdown" style={{ position: "relative", display: "inline-block" }}>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowExcelMenu(prev => !prev);
+                          setShowWordMenu(false);
+                        }}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          background: "linear-gradient(135deg, #15803d, #22c55e)",
+                          color: "#ffffff",
+                          fontWeight: "700",
+                          padding: "0.5rem 1rem",
+                          borderRadius: "8px",
+                          boxShadow: "0 4px 14px rgba(34, 197, 94, 0.35)",
+                          border: "none",
+                          cursor: "pointer"
+                        }}
+                        title="Download Faculty Routine in Excel (.xlsx) format"
+                      >
+                        <Table size={16} />
+                        <span>Excel</span>
+                        <ChevronDown size={14} />
+                      </button>
+                      {showExcelMenu && (
+                        <div style={{
+                          position: "absolute",
+                          top: "calc(100% + 4px)",
+                          left: 0,
+                          background: "#1e293b",
+                          border: "1px solid #334155",
+                          borderRadius: "8px",
+                          boxShadow: "0 10px 25px rgba(0,0,0,0.5)",
+                          zIndex: 100,
+                          minWidth: "220px",
+                          overflow: "hidden",
+                          padding: "4px"
+                        }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowExcelMenu(false);
+                              handleExportFacultyExcel("CURRENT");
+                            }}
+                            style={{ width: "100%", padding: "8px 12px", textAlign: "left", background: "none", border: "none", color: "#f8fafc", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px", fontSize: "0.82rem", borderRadius: "4px" }}
+                            onMouseEnter={e => e.currentTarget.style.background = "rgba(34, 197, 94, 0.2)"}
+                            onMouseLeave={e => e.currentTarget.style.background = "none"}
+                          >
+                            <Table size={14} color="#4ade80" />
+                            <span>Current Faculty (.xlsx)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowExcelMenu(false);
+                              handleExportFacultyExcel("ALL_ACTIVE");
+                            }}
+                            style={{ width: "100%", padding: "8px 12px", textAlign: "left", background: "none", border: "none", color: "#f8fafc", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px", fontSize: "0.82rem", borderRadius: "4px" }}
+                            onMouseEnter={e => e.currentTarget.style.background = "rgba(34, 197, 94, 0.2)"}
+                            onMouseLeave={e => e.currentTarget.style.background = "none"}
+                          >
+                            <Download size={14} color="#4ade80" />
+                            <span>All Active Faculty (Multi-Sheet .xlsx)</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -6206,7 +7366,7 @@ export default function TimetableManager() {
               </div>
             </div>
 
-            <div style={{ display: "flex", gap: "8px" }}>
+            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -6216,6 +7376,55 @@ export default function TimetableManager() {
                 <X size={15} />
                 <span>Close</span>
               </button>
+
+              <button
+                type="button"
+                className="btn"
+                onClick={() => handleExportClassWord(printClassSelection)}
+                style={{
+                  fontSize: "0.8rem",
+                  padding: "0.5rem 1rem",
+                  fontWeight: "700",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  background: "linear-gradient(135deg, #1e40af, #3b82f6)",
+                  color: "#ffffff",
+                  border: "none",
+                  borderRadius: "6px",
+                  cursor: "pointer",
+                  boxShadow: "0 2px 8px rgba(59, 130, 246, 0.4)"
+                }}
+                title="Download in Microsoft Word (.doc) format"
+              >
+                <FileText size={15} />
+                <span>{printClassSelection === "ALL" ? `Word (.doc) [${classesToPrint.length} Classes]` : "Word (.doc)"}</span>
+              </button>
+
+              <button
+                type="button"
+                className="btn"
+                onClick={() => handleExportClassExcel(printClassSelection)}
+                style={{
+                  fontSize: "0.8rem",
+                  padding: "0.5rem 1rem",
+                  fontWeight: "700",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  background: "linear-gradient(135deg, #15803d, #22c55e)",
+                  color: "#ffffff",
+                  border: "none",
+                  borderRadius: "6px",
+                  cursor: "pointer",
+                  boxShadow: "0 2px 8px rgba(34, 197, 94, 0.4)"
+                }}
+                title="Download in Microsoft Excel (.xlsx) format"
+              >
+                <Table size={15} />
+                <span>{printClassSelection === "ALL" ? `Excel (.xlsx) [${classesToPrint.length} Sheets]` : "Excel (.xlsx)"}</span>
+              </button>
+
               <button
                 type="button"
                 className="btn btn-primary"
@@ -6622,7 +7831,7 @@ export default function TimetableManager() {
               </div>
             </div>
 
-            <div style={{ display: "flex", gap: "8px" }}>
+            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -6632,6 +7841,55 @@ export default function TimetableManager() {
                 <X size={15} />
                 <span>Close</span>
               </button>
+
+              <button
+                type="button"
+                className="btn"
+                onClick={() => handleExportFacultyWord(printFacultySelection)}
+                style={{
+                  fontSize: "0.8rem",
+                  padding: "0.5rem 1rem",
+                  fontWeight: "700",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  background: "linear-gradient(135deg, #1e40af, #3b82f6)",
+                  color: "#ffffff",
+                  border: "none",
+                  borderRadius: "6px",
+                  cursor: "pointer",
+                  boxShadow: "0 2px 8px rgba(59, 130, 246, 0.4)"
+                }}
+                title="Download Faculty Routine in Word (.doc) format"
+              >
+                <FileText size={15} />
+                <span>{facultyListToPrint.length > 1 ? `Word (.doc) [${facultyListToPrint.length} Faculty]` : "Word (.doc)"}</span>
+              </button>
+
+              <button
+                type="button"
+                className="btn"
+                onClick={() => handleExportFacultyExcel(printFacultySelection)}
+                style={{
+                  fontSize: "0.8rem",
+                  padding: "0.5rem 1rem",
+                  fontWeight: "700",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  background: "linear-gradient(135deg, #15803d, #22c55e)",
+                  color: "#ffffff",
+                  border: "none",
+                  borderRadius: "6px",
+                  cursor: "pointer",
+                  boxShadow: "0 2px 8px rgba(34, 197, 94, 0.4)"
+                }}
+                title="Download Faculty Routine in Excel (.xlsx) format"
+              >
+                <Table size={15} />
+                <span>{facultyListToPrint.length > 1 ? `Excel (.xlsx) [${facultyListToPrint.length} Sheets]` : "Excel (.xlsx)"}</span>
+              </button>
+
               <button
                 type="button"
                 className="btn btn-primary"
