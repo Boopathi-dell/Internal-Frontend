@@ -373,12 +373,20 @@ export default function TimetableManager() {
     const displayName = staff ? staff.name : facName;
     let desig = "AP";
     if (staff && staff.designation) {
-      const dLow = staff.designation.toLowerCase();
-      if (dLow.includes("associate") || dLow.includes("asp")) desig = "ASP";
-      else if (dLow.includes("head") || dLow.includes("hod")) desig = "Prof & Head";
-      else if (dLow.includes("prof")) desig = "Prof";
-      else if (dLow.includes("assistant") || dLow.includes("ap")) desig = "AP";
-      else desig = staff.designation;
+      const dLow = staff.designation.toLowerCase().trim();
+      if (dLow.includes("head") || dLow.includes("hod")) {
+        desig = "Prof & Head";
+      } else if (dLow.includes("assistant") || dLow === "ap" || dLow.startsWith("ap/") || dLow.startsWith("ap ")) {
+        desig = "AP";
+      } else if (dLow.includes("associate") || dLow.includes("asp")) {
+        desig = "ASP";
+      } else if (dLow.includes("teaching assistant") || dLow === "ta" || dLow.includes("(ta)") || dLow.includes("ta/")) {
+        desig = "TA";
+      } else if (dLow === "professor" || dLow === "prof" || dLow.startsWith("prof/") || dLow.startsWith("prof ")) {
+        desig = "Prof";
+      } else {
+        desig = staff.designation;
+      }
     }
     const dept = (staff && staff.department) || department || "CSE";
     return `${displayName}, ${desig}/${dept}`;
