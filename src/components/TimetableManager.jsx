@@ -2456,6 +2456,34 @@ export default function TimetableManager() {
     return staffList.length > 0 ? [staffList[0].name] : [];
   }, [printFacultySelection, activeStaffList, staffList, selectedFacultyView]);
 
+  // Merge consecutive identical non-empty slots within a continuous session block (e.g. [1,2], [3,4], [5,6,7])
+  const groupSessionPeriods = (periods, getSlotData) => {
+    const groups = [];
+    periods.forEach((p) => {
+      const data = getSlotData(p);
+      const val = (data?.text || "").trim();
+      const prev = groups[groups.length - 1];
+      if (
+        prev &&
+        val !== "" &&
+        prev.text !== "" &&
+        prev.text.toUpperCase() === val.toUpperCase() &&
+        (prev.key || "") === (data?.key || "")
+      ) {
+        prev.colSpan += 1;
+        prev.periods.push(p);
+      } else {
+        groups.push({
+          ...data,
+          text: val,
+          colSpan: 1,
+          periods: [p]
+        });
+      }
+    });
+    return groups;
+  };
+
   // ==========================================
   // 1. CLASS TIMETABLE EXCEL EXPORT (.xlsx)
   // ==========================================
@@ -2477,6 +2505,7 @@ export default function TimetableManager() {
         }
 
         const wsData = [];
+        const merges = [];
         wsData.push(["MUTHAYAMMAL ENGINEERING COLLEGE (AUTONOMOUS)"]);
         wsData.push(["DEPARTMENT OF COMPUTER SCIENCE AND ENGINEERING"]);
         wsData.push([`CLASS TIME TABLE - ${semesterType.toUpperCase()} SEMESTER [${academicYear}]`]);
@@ -2520,6 +2549,7 @@ export default function TimetableManager() {
           periodTimings[7] || "03:35-04:30"
         ]);
 
+        const gridStartRow = wsData.length; // row 8
         const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
         const shortDays = ["MON", "TUE", "WED", "THU", "FRI"];
         days.forEach((day, dIdx) => {
@@ -2529,6 +2559,22 @@ export default function TimetableManager() {
             if (!s || s.type === "Free" || s.subjectCode === "FREE" || (s.shortName || "").toUpperCase() === "FREE" || (s.shortName || "").toUpperCase() === "TUT" || (s.shortName || "").toUpperCase() === "MENTOR") return "";
             return s.shortName || s.subjectCode || "";
           };
+
+          const rowIdx = gridStartRow + dIdx;
+          const getCell = (p) => ({ text: getSlotText(p) });
+          const addSessionMerges = (periods, startCol) => {
+            const groups = groupSessionPeriods(periods, getCell);
+            let col = startCol;
+            groups.forEach(g => {
+              if (g.colSpan > 1) {
+                merges.push({ s: { r: rowIdx, c: col }, e: { r: rowIdx, c: col + g.colSpan - 1 } });
+              }
+              col += g.colSpan;
+            });
+          };
+          addSessionMerges([1, 2], 1);
+          addSessionMerges([3, 4], 4);
+          addSessionMerges([5, 6, 7], 7);
 
           wsData.push([
             shortDays[dIdx],
@@ -2543,6 +2589,10 @@ export default function TimetableManager() {
             getSlotText(7)
           ]);
         });
+
+        // Merge BREAK and LUNCH BREAK columns vertically across all 5 days
+        merges.push({ s: { r: gridStartRow, c: 3 }, e: { r: gridStartRow + 4, c: 3 } });
+        merges.push({ s: { r: gridStartRow, c: 6 }, e: { r: gridStartRow + 4, c: 6 } });
 
         wsData.push([]);
         wsData.push(["COURSE & FACULTY ALLOCATION DETAILS"]);
@@ -2592,6 +2642,7 @@ export default function TimetableManager() {
         }
 
         const ws = XLSX.utils.aoa_to_sheet(wsData);
+        ws["!merges"] = merges;
         ws["!cols"] = [
           { wch: 14 },
           { wch: 18 },
@@ -2727,28 +2778,28 @@ th, td {
   <!-- Timetable Grid -->
   <table>
     <thead>
-      <tr style="background: #f1f5f9;">
-        <th rowspan="2" style="width: 60px; font-weight: bold;">Hour /<br/>Time /<br/>Day</th>
-        <th style="font-weight: bold; width: 75px;">1</th>
-        <th style="font-weight: bold; width: 75px;">2</th>
-        <th style="font-weight: bold; width: 28px;">-</th>
-        <th style="font-weight: bold; width: 75px;">3</th>
-        <th style="font-weight: bold; width: 75px;">4</th>
-        <th style="font-weight: bold; width: 28px;">-</th>
-        <th style="font-weight: bold; width: 75px;">5</th>
-        <th style="font-weight: bold; width: 75px;">6</th>
-        <th style="font-weight: bold; width: 75px;">7</th>
+      <tr style="background: #d9e1f2;">
+        <th rowspan="2" style="width: 60px; font-weight: bold; background: #d9e1f2;">Hour /<br/>Time /<br/>Day</th>
+        <th style="font-weight: bold; width: 75px; background: #d9e1f2;">1</th>
+        <th style="font-weight: bold; width: 75px; background: #d9e1f2;">2</th>
+        <th style="font-weight: bold; width: 28px; background: #d9e1f2;">-</th>
+        <th style="font-weight: bold; width: 75px; background: #d9e1f2;">3</th>
+        <th style="font-weight: bold; width: 75px; background: #d9e1f2;">4</th>
+        <th style="font-weight: bold; width: 28px; background: #d9e1f2;">-</th>
+        <th style="font-weight: bold; width: 75px; background: #d9e1f2;">5</th>
+        <th style="font-weight: bold; width: 75px; background: #d9e1f2;">6</th>
+        <th style="font-weight: bold; width: 75px; background: #d9e1f2;">7</th>
       </tr>
-      <tr style="background: #f1f5f9; font-size: 7pt;">
-        <th>(${periodTimings[1] || "09:10-10:05"})</th>
-        <th>(${periodTimings[2] || "10:05-11:00"})</th>
-        <th>(${periodTimings.teaBreak || "11:00-11:15"})</th>
-        <th>(${periodTimings[3] || "11:15-12:10"})</th>
-        <th>(${periodTimings[4] || "12:10-01:00"})</th>
-        <th>(${periodTimings.lunchBreak || "01:00-01:45"})</th>
-        <th>(${periodTimings[5] || "01:45-02:40"})</th>
-        <th>(${periodTimings[6] || "02:40-03:35"})</th>
-        <th>(${periodTimings[7] || "03:35-04:30"})</th>
+      <tr style="background: #d9e1f2; font-size: 7pt;">
+        <th style="background: #d9e1f2;">(${periodTimings[1] || "09:10-10:05"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings[2] || "10:05-11:00"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings.teaBreak || "11:00-11:15"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings[3] || "11:15-12:10"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings[4] || "12:10-01:00"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings.lunchBreak || "01:00-01:45"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings[5] || "01:45-02:40"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings[6] || "02:40-03:35"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings[7] || "03:35-04:30"})</th>
       </tr>
     </thead>
     <tbody>
@@ -2763,19 +2814,19 @@ th, td {
             if (!s || s.type === "Free" || s.subjectCode === "FREE" || (s.shortName || "").toUpperCase() === "FREE" || (s.shortName || "").toUpperCase() === "TUT" || (s.shortName || "").toUpperCase() === "MENTOR") return "";
             return s.shortName || s.subjectCode || "";
           };
+          const renderWordCells = (periods) => {
+            const groups = groupSessionPeriods(periods, p => ({ text: getSlotText(p) }));
+            return groups.map(g => `<td${g.colSpan > 1 ? ` colspan="${g.colSpan}"` : ""} style="font-weight: bold;">${g.text}</td>`).join("\n        ");
+          };
 
           htmlContent += `
       <tr style="height: 32px;">
-        <td style="font-weight: bold; background: #f8fafc;">${shortDays[dIdx]}</td>
-        <td style="font-weight: bold;">${getSlotText(1)}</td>
-        <td style="font-weight: bold;">${getSlotText(2)}</td>
+        <td style="font-weight: bold; background: #e2efda;">${shortDays[dIdx]}</td>
+        ${renderWordCells([1, 2])}
         ${dIdx === 0 ? `<td rowspan="5" style="font-weight: bold; font-size: 8pt; writing-mode: vertical-rl; transform: rotate(180deg); mso-rotate: 90; letter-spacing: 3px;">BREAK</td>` : ""}
-        <td style="font-weight: bold;">${getSlotText(3)}</td>
-        <td style="font-weight: bold;">${getSlotText(4)}</td>
+        ${renderWordCells([3, 4])}
         ${dIdx === 0 ? `<td rowspan="5" style="font-weight: bold; font-size: 8pt; writing-mode: vertical-rl; transform: rotate(180deg); mso-rotate: 90; letter-spacing: 2px;">LUNCH BREAK</td>` : ""}
-        <td style="font-weight: bold;">${getSlotText(5)}</td>
-        <td style="font-weight: bold;">${getSlotText(6)}</td>
-        <td style="font-weight: bold;">${getSlotText(7)}</td>
+        ${renderWordCells([5, 6, 7])}
       </tr>
 `;
         });
@@ -2787,15 +2838,15 @@ th, td {
   <!-- Allocation Details Table -->
   <table>
     <thead>
-      <tr style="background: #f1f5f9;">
-        <th rowspan="2" style="width: 35px;">S.No</th>
-        <th colspan="2">Course</th>
-        <th>Faculty</th>
+      <tr style="background: #d9e1f2;">
+        <th rowspan="2" style="width: 35px; background: #d9e1f2;">S.No</th>
+        <th colspan="2" style="background: #d9e1f2;">Course</th>
+        <th style="background: #d9e1f2;">Faculty</th>
       </tr>
-      <tr style="background: #f1f5f9;">
-        <th>Code & Title</th>
-        <th style="width: 85px;">Abbr</th>
-        <th>Name/Designation/Department</th>
+      <tr style="background: #d9e1f2;">
+        <th style="background: #d9e1f2;">Code & Title</th>
+        <th style="width: 85px; background: #d9e1f2;">Abbr</th>
+        <th style="background: #d9e1f2;">Name/Designation/Department</th>
       </tr>
     </thead>
     <tbody>
@@ -3016,6 +3067,7 @@ th, td {
         wsData.push(["Faculty Signature", "", "", "HOD Signature"]);
 
         const ws = XLSX.utils.aoa_to_sheet(wsData);
+        ws["!merges"] = merges;
         ws["!cols"] = [
           { wch: 14 },
           { wch: 18 },
@@ -3177,28 +3229,28 @@ th, td {
   <!-- Routine Grid -->
   <table>
     <thead>
-      <tr style="background: #f1f5f9;">
-        <th rowspan="2" style="width: 60px; font-weight: bold;">Hour /<br/>Day</th>
-        <th style="font-weight: bold; width: 75px;">1</th>
-        <th style="font-weight: bold; width: 75px;">2</th>
-        <th style="font-weight: bold; width: 28px;">-</th>
-        <th style="font-weight: bold; width: 75px;">3</th>
-        <th style="font-weight: bold; width: 75px;">4</th>
-        <th style="font-weight: bold; width: 28px;">-</th>
-        <th style="font-weight: bold; width: 75px;">5</th>
-        <th style="font-weight: bold; width: 75px;">6</th>
-        <th style="font-weight: bold; width: 75px;">7</th>
+      <tr style="background: #d9e1f2;">
+        <th rowspan="2" style="width: 60px; font-weight: bold; background: #d9e1f2;">Hour /<br/>Day</th>
+        <th style="font-weight: bold; width: 75px; background: #d9e1f2;">1</th>
+        <th style="font-weight: bold; width: 75px; background: #d9e1f2;">2</th>
+        <th style="font-weight: bold; width: 28px; background: #d9e1f2;">-</th>
+        <th style="font-weight: bold; width: 75px; background: #d9e1f2;">3</th>
+        <th style="font-weight: bold; width: 75px; background: #d9e1f2;">4</th>
+        <th style="font-weight: bold; width: 28px; background: #d9e1f2;">-</th>
+        <th style="font-weight: bold; width: 75px; background: #d9e1f2;">5</th>
+        <th style="font-weight: bold; width: 75px; background: #d9e1f2;">6</th>
+        <th style="font-weight: bold; width: 75px; background: #d9e1f2;">7</th>
       </tr>
-      <tr style="background: #f1f5f9; font-size: 7pt;">
-        <th>(${periodTimings[1] || "09:10-10:05"})</th>
-        <th>(${periodTimings[2] || "10:05-11:00"})</th>
-        <th>(${periodTimings.teaBreak || "11:00-11:15"})</th>
-        <th>(${periodTimings[3] || "11:15-12:10"})</th>
-        <th>(${periodTimings[4] || "12:10-01:00"})</th>
-        <th>(${periodTimings.lunchBreak || "01:00-01:45"})</th>
-        <th>(${periodTimings[5] || "01:45-02:40"})</th>
-        <th>(${periodTimings[6] || "02:40-03:35"})</th>
-        <th>(${periodTimings[7] || "03:35-04:30"})</th>
+      <tr style="background: #d9e1f2; font-size: 7pt;">
+        <th style="background: #d9e1f2;">(${periodTimings[1] || "09:10-10:05"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings[2] || "10:05-11:00"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings.teaBreak || "11:00-11:15"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings[3] || "11:15-12:10"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings[4] || "12:10-01:00"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings.lunchBreak || "01:00-01:45"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings[5] || "01:45-02:40"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings[6] || "02:40-03:35"})</th>
+        <th style="background: #d9e1f2;">(${periodTimings[7] || "03:35-04:30"})</th>
       </tr>
     </thead>
     <tbody>
@@ -3214,19 +3266,19 @@ th, td {
             const sub = s.shortName || s.subjectCode || "";
             return `${cName} ${sub}`.trim();
           };
+          const renderFacWordCells = (periods) => {
+            const groups = groupSessionPeriods(periods, p => ({ text: getSlotText(p) }));
+            return groups.map(g => `<td${g.colSpan > 1 ? ` colspan="${g.colSpan}"` : ""} style="font-weight: bold;">${g.text}</td>`).join("\n        ");
+          };
 
           htmlContent += `
       <tr style="height: 32px;">
-        <td style="font-weight: bold; background: #f8fafc;">${shortDays[dIdx]}</td>
-        <td style="font-weight: bold;">${getSlotText(1)}</td>
-        <td style="font-weight: bold;">${getSlotText(2)}</td>
+        <td style="font-weight: bold; background: #e2efda;">${shortDays[dIdx]}</td>
+        ${renderFacWordCells([1, 2])}
         ${dIdx === 0 ? `<td rowspan="5" style="font-weight: bold; font-size: 8pt; writing-mode: vertical-rl; transform: rotate(180deg); mso-rotate: 90; letter-spacing: 3px;">BREAK</td>` : ""}
-        <td style="font-weight: bold;">${getSlotText(3)}</td>
-        <td style="font-weight: bold;">${getSlotText(4)}</td>
+        ${renderFacWordCells([3, 4])}
         ${dIdx === 0 ? `<td rowspan="5" style="font-weight: bold; font-size: 8pt; writing-mode: vertical-rl; transform: rotate(180deg); mso-rotate: 90; letter-spacing: 2px;">LUNCH BREAK</td>` : ""}
-        <td style="font-weight: bold;">${getSlotText(5)}</td>
-        <td style="font-weight: bold;">${getSlotText(6)}</td>
-        <td style="font-weight: bold;">${getSlotText(7)}</td>
+        ${renderFacWordCells([5, 6, 7])}
       </tr>
 `;
         });
@@ -3238,11 +3290,11 @@ th, td {
   <!-- Theory & Lab Breakdown -->
   <table>
     <thead>
-      <tr style="background: #f1f5f9;">
-        <th style="width: 100px;">Type</th>
-        <th>Branch / Year / Sec</th>
-        <th>Course Code & Title</th>
-        <th style="width: 90px;">Hours / Week</th>
+      <tr style="background: #d9e1f2;">
+        <th style="width: 100px; background: #d9e1f2;">Type</th>
+        <th style="background: #d9e1f2;">Branch / Year / Sec</th>
+        <th style="background: #d9e1f2;">Course Code & Title</th>
+        <th style="width: 90px; background: #d9e1f2;">Hours / Week</th>
       </tr>
     </thead>
     <tbody>
@@ -8269,30 +8321,30 @@ th, td {
                   {/* 7-Period Timetable Grid */}
                   <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000000", fontSize: "8.5pt", color: "#000000", fontFamily: "Arial, sans-serif", textAlign: "center" }}>
                     <thead>
-                      <tr style={{ background: "#f8fafc" }}>
-                        <th rowSpan={2} style={{ border: "1px solid #000000", padding: "4px 2px", width: "55px", fontSize: "8.5pt", fontWeight: "900" }}>
+                      <tr className="print-header-blue" style={{ backgroundColor: "#d9e1f2" }}>
+                        <th rowSpan={2} className="print-header-blue" style={{ border: "1px solid #000000", padding: "4px 2px", width: "55px", fontSize: "8.5pt", fontWeight: "900", backgroundColor: "#d9e1f2" }}>
                           Hour /<br/>Time /<br/>Day
                         </th>
-                        <th style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "70px" }}>1</th>
-                        <th style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "70px" }}>2</th>
-                        <th style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "26px" }}>-</th>
-                        <th style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "70px" }}>3</th>
-                        <th style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "70px" }}>4</th>
-                        <th style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "26px" }}>-</th>
-                        <th style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "70px" }}>5</th>
-                        <th style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "70px" }}>6</th>
-                        <th style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "70px" }}>7</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "70px", backgroundColor: "#d9e1f2" }}>1</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "70px", backgroundColor: "#d9e1f2" }}>2</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "26px", backgroundColor: "#d9e1f2" }}>-</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "70px", backgroundColor: "#d9e1f2" }}>3</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "70px", backgroundColor: "#d9e1f2" }}>4</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "26px", backgroundColor: "#d9e1f2" }}>-</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "70px", backgroundColor: "#d9e1f2" }}>5</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "70px", backgroundColor: "#d9e1f2" }}>6</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "3px", fontWeight: "900", width: "70px", backgroundColor: "#d9e1f2" }}>7</th>
                       </tr>
-                      <tr style={{ background: "#f8fafc" }}>
-                        <th style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800" }}>({periodTimings[1] || "09:10-10:05"})</th>
-                        <th style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800" }}>({periodTimings[2] || "10:05-11:00"})</th>
-                        <th style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800" }}>({periodTimings.teaBreak || "11:00-11:15"})</th>
-                        <th style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800" }}>({periodTimings[3] || "11:15-12:10"})</th>
-                        <th style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800" }}>({periodTimings[4] || "12:10-01:00"})</th>
-                        <th style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800" }}>({periodTimings.lunchBreak || "01:00-01:45"})</th>
-                        <th style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800" }}>({periodTimings[5] || "01:45-02:40"})</th>
-                        <th style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800" }}>({periodTimings[6] || "02:40-03:35"})</th>
-                        <th style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800" }}>({periodTimings[7] || "03:35-04:30"})</th>
+                      <tr className="print-header-blue" style={{ backgroundColor: "#d9e1f2" }}>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800", backgroundColor: "#d9e1f2" }}>({periodTimings[1] || "09:10-10:05"})</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800", backgroundColor: "#d9e1f2" }}>({periodTimings[2] || "10:05-11:00"})</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800", backgroundColor: "#d9e1f2" }}>({periodTimings.teaBreak || "11:00-11:15"})</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800", backgroundColor: "#d9e1f2" }}>({periodTimings[3] || "11:15-12:10"})</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800", backgroundColor: "#d9e1f2" }}>({periodTimings[4] || "12:10-01:00"})</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800", backgroundColor: "#d9e1f2" }}>({periodTimings.lunchBreak || "01:00-01:45"})</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800", backgroundColor: "#d9e1f2" }}>({periodTimings[5] || "01:45-02:40"})</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800", backgroundColor: "#d9e1f2" }}>({periodTimings[6] || "02:40-03:35"})</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", padding: "2px", fontSize: "7pt", fontWeight: "800", backgroundColor: "#d9e1f2" }}>({periodTimings[7] || "03:35-04:30"})</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -8305,27 +8357,29 @@ th, td {
                           return s.shortName || s.subjectCode || "";
                         };
 
+                        const session1 = groupSessionPeriods([1, 2], p => ({ text: getSlotVal(p) }));
+                        const session2 = groupSessionPeriods([3, 4], p => ({ text: getSlotVal(p) }));
+                        const session3 = groupSessionPeriods([5, 6, 7], p => ({ text: getSlotVal(p) }));
+
+                        const renderMergedCells = (groups) => groups.map((grp, gIdx) => (
+                          <td
+                            key={`${grp.periods.join("-")}-${gIdx}`}
+                            colSpan={grp.colSpan}
+                            contentEditable
+                            suppressContentEditableWarning
+                            style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px", cursor: "text", textAlign: "center" }}
+                            title={`Click to edit Period ${grp.periods.join(" & ")} slot`}
+                          >
+                            {grp.text}
+                          </td>
+                        ));
+
                         return (
                           <tr key={day} style={{ height: "36px" }}>
-                            <td style={{ border: "1px solid #000000", fontWeight: "900", background: "#f8fafc", fontSize: "9pt" }}>
+                            <td className="print-day-green" style={{ border: "1px solid #000000", fontWeight: "900", backgroundColor: "#e2efda", fontSize: "9pt" }}>
                               {shortDay}
                             </td>
-                            <td 
-                              contentEditable 
-                              suppressContentEditableWarning 
-                              style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px", cursor: "text" }}
-                              title="Click to edit Period 1 slot"
-                            >
-                              {getSlotVal(1)}
-                            </td>
-                            <td 
-                              contentEditable 
-                              suppressContentEditableWarning 
-                              style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px", cursor: "text" }}
-                              title="Click to edit Period 2 slot"
-                            >
-                              {getSlotVal(2)}
-                            </td>
+                            {renderMergedCells(session1)}
 
                             {/* BREAK column with rowSpan=5 on Monday */}
                             {dIdx === 0 && (
@@ -8345,22 +8399,7 @@ th, td {
                               </td>
                             )}
 
-                            <td 
-                              contentEditable 
-                              suppressContentEditableWarning 
-                              style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px", cursor: "text" }}
-                              title="Click to edit Period 3 slot"
-                            >
-                              {getSlotVal(3)}
-                            </td>
-                            <td 
-                              contentEditable 
-                              suppressContentEditableWarning 
-                              style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px", cursor: "text" }}
-                              title="Click to edit Period 4 slot"
-                            >
-                              {getSlotVal(4)}
-                            </td>
+                            {renderMergedCells(session2)}
 
                             {/* LUNCH BREAK column with rowSpan=5 on Monday */}
                             {dIdx === 0 && (
@@ -8380,30 +8419,7 @@ th, td {
                               </td>
                             )}
 
-                            <td 
-                              contentEditable 
-                              suppressContentEditableWarning 
-                              style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px", cursor: "text" }}
-                              title="Click to edit Period 5 slot"
-                            >
-                              {getSlotVal(5)}
-                            </td>
-                            <td 
-                              contentEditable 
-                              suppressContentEditableWarning 
-                              style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px", cursor: "text" }}
-                              title="Click to edit Period 6 slot"
-                            >
-                              {getSlotVal(6)}
-                            </td>
-                            <td 
-                              contentEditable 
-                              suppressContentEditableWarning 
-                              style={{ border: "1px solid #000000", fontWeight: "800", fontSize: "9pt", padding: "4px 2px", cursor: "text" }}
-                              title="Click to edit Period 7 slot"
-                            >
-                              {getSlotVal(7)}
-                            </td>
+                            {renderMergedCells(session3)}
                           </tr>
                         );
                       })}
@@ -8413,15 +8429,15 @@ th, td {
                   {/* Course & Faculty Table */}
                   <table style={{ width: "100%", borderCollapse: "collapse", marginTop: "12px", border: "1px solid #000000", fontSize: "8.5pt", color: "#000000", fontFamily: "Arial, sans-serif" }}>
                     <thead>
-                      <tr style={{ background: "#f8fafc" }}>
-                        <th rowSpan={2} style={{ border: "1px solid #000000", width: "35px", textAlign: "center", padding: "4px", fontWeight: "900" }}>S.No</th>
-                        <th colSpan={2} style={{ border: "1px solid #000000", textAlign: "center", padding: "4px", fontWeight: "900" }}>Course</th>
-                        <th style={{ border: "1px solid #000000", textAlign: "center", padding: "4px", fontWeight: "900" }}>Faculty</th>
+                      <tr className="print-header-blue" style={{ backgroundColor: "#d9e1f2" }}>
+                        <th rowSpan={2} className="print-header-blue" style={{ border: "1px solid #000000", width: "35px", textAlign: "center", padding: "4px", fontWeight: "900", backgroundColor: "#d9e1f2" }}>S.No</th>
+                        <th colSpan={2} className="print-header-blue" style={{ border: "1px solid #000000", textAlign: "center", padding: "4px", fontWeight: "900", backgroundColor: "#d9e1f2" }}>Course</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", textAlign: "center", padding: "4px", fontWeight: "900", backgroundColor: "#d9e1f2" }}>Faculty</th>
                       </tr>
-                      <tr style={{ background: "#f8fafc" }}>
-                        <th style={{ border: "1px solid #000000", textAlign: "center", padding: "4px", fontWeight: "900" }}>Code & Title</th>
-                        <th style={{ border: "1px solid #000000", width: "85px", textAlign: "center", padding: "4px", fontWeight: "900" }}>Abbreviation</th>
-                        <th style={{ border: "1px solid #000000", textAlign: "center", padding: "4px", fontWeight: "900" }}>Name/Designation/Department</th>
+                      <tr className="print-header-blue" style={{ backgroundColor: "#d9e1f2" }}>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", textAlign: "center", padding: "4px", fontWeight: "900", backgroundColor: "#d9e1f2" }}>Code & Title</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", width: "85px", textAlign: "center", padding: "4px", fontWeight: "900", backgroundColor: "#d9e1f2" }}>Abbreviation</th>
+                        <th className="print-header-blue" style={{ border: "1px solid #000000", textAlign: "center", padding: "4px", fontWeight: "900", backgroundColor: "#d9e1f2" }}>Name/Designation/Department</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -8966,19 +8982,19 @@ th, td {
                   {/* Staff Workload Summary Table */}
                   <table style={{ width: "100%", borderCollapse: "collapse", border: "1.5px solid #000000", fontSize: "8.5pt", color: "#000000", fontFamily: "Arial, sans-serif", marginBottom: "20px" }}>
                     <thead>
-                      <tr style={{ background: "#f8fafc" }}>
-                        <th rowSpan={2} style={{ border: "1.5px solid #000000", padding: "6px 4px", width: "17%", fontWeight: "900" }}>Name of the Staff</th>
-                        <th rowSpan={2} style={{ border: "1.5px solid #000000", padding: "6px 4px", width: "14%", fontWeight: "900" }}>Year/Sem/Branch</th>
-                        <th rowSpan={2} style={{ border: "1.5px solid #000000", padding: "6px 4px", width: "22%", fontWeight: "900" }}>Theory / Training</th>
-                        <th rowSpan={2} style={{ border: "1.5px solid #000000", padding: "6px 4px", width: "13%", fontWeight: "900" }}>Year/Sem/Branch</th>
-                        <th rowSpan={2} style={{ border: "1.5px solid #000000", padding: "6px 4px", width: "13%", fontWeight: "900" }}>Lab</th>
-                        <th colSpan={3} style={{ border: "1.5px solid #000000", padding: "4px 4px", textAlign: "center", fontWeight: "900" }}>Workload</th>
-                        <th rowSpan={2} style={{ border: "1.5px solid #000000", padding: "6px 4px", width: "10%", fontWeight: "900" }}>Signature</th>
+                      <tr className="print-header-blue" style={{ backgroundColor: "#d9e1f2" }}>
+                        <th rowSpan={2} className="print-header-blue" style={{ border: "1.5px solid #000000", padding: "6px 4px", width: "17%", fontWeight: "900", backgroundColor: "#d9e1f2" }}>Name of the Staff</th>
+                        <th rowSpan={2} className="print-header-blue" style={{ border: "1.5px solid #000000", padding: "6px 4px", width: "14%", fontWeight: "900", backgroundColor: "#d9e1f2" }}>Year/Sem/Branch</th>
+                        <th rowSpan={2} className="print-header-blue" style={{ border: "1.5px solid #000000", padding: "6px 4px", width: "22%", fontWeight: "900", backgroundColor: "#d9e1f2" }}>Theory / Training</th>
+                        <th rowSpan={2} className="print-header-blue" style={{ border: "1.5px solid #000000", padding: "6px 4px", width: "13%", fontWeight: "900", backgroundColor: "#d9e1f2" }}>Year/Sem/Branch</th>
+                        <th rowSpan={2} className="print-header-blue" style={{ border: "1.5px solid #000000", padding: "6px 4px", width: "13%", fontWeight: "900", backgroundColor: "#d9e1f2" }}>Lab</th>
+                        <th colSpan={3} className="print-header-blue" style={{ border: "1.5px solid #000000", padding: "4px 4px", textAlign: "center", fontWeight: "900", backgroundColor: "#d9e1f2" }}>Workload</th>
+                        <th rowSpan={2} className="print-header-blue" style={{ border: "1.5px solid #000000", padding: "6px 4px", width: "10%", fontWeight: "900", backgroundColor: "#d9e1f2" }}>Signature</th>
                       </tr>
-                      <tr style={{ background: "#f8fafc" }}>
-                        <th style={{ border: "1.5px solid #000000", padding: "4px 2px", textAlign: "center", fontSize: "7.5pt", fontWeight: "900" }}>Theory/Tr</th>
-                        <th style={{ border: "1.5px solid #000000", padding: "4px 2px", textAlign: "center", fontSize: "7pt", fontWeight: "900" }}>Lab/Sem/Tut/Lib/Pro</th>
-                        <th style={{ border: "1.5px solid #000000", padding: "4px 2px", textAlign: "center", fontSize: "7.5pt", fontWeight: "900" }}>Total</th>
+                      <tr className="print-header-blue" style={{ backgroundColor: "#d9e1f2" }}>
+                        <th className="print-header-blue" style={{ border: "1.5px solid #000000", padding: "4px 2px", textAlign: "center", fontSize: "7.5pt", fontWeight: "900", backgroundColor: "#d9e1f2" }}>Theory/Tr</th>
+                        <th className="print-header-blue" style={{ border: "1.5px solid #000000", padding: "4px 2px", textAlign: "center", fontSize: "7pt", fontWeight: "900", backgroundColor: "#d9e1f2" }}>Lab/Sem/Tut/Lib/Pro</th>
+                        <th className="print-header-blue" style={{ border: "1.5px solid #000000", padding: "4px 2px", textAlign: "center", fontSize: "7.5pt", fontWeight: "900", backgroundColor: "#d9e1f2" }}>Total</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -9015,10 +9031,10 @@ th, td {
                   {/* 7-Period Faculty Routine Grid */}
                   <table style={{ width: "100%", borderCollapse: "collapse", border: "1.5px solid #000000", fontSize: "9pt", color: "#000000", fontFamily: "Arial, sans-serif" }}>
                     <thead>
-                      <tr style={{ background: "#f8fafc" }}>
-                        <th style={{ border: "1.5px solid #000000", width: "65px", padding: "7px 4px", textAlign: "center", fontSize: "11pt", fontWeight: "900" }}>↓→</th>
+                      <tr className="print-header-blue" style={{ backgroundColor: "#d9e1f2" }}>
+                        <th className="print-header-blue" style={{ border: "1.5px solid #000000", width: "65px", padding: "7px 4px", textAlign: "center", fontSize: "11pt", fontWeight: "900", backgroundColor: "#d9e1f2" }}>↓→</th>
                         {[1, 2, 3, 4, 5, 6, 7].map(pr => (
-                          <th key={pr} style={{ border: "1.5px solid #000000", padding: "5px 2px", textAlign: "center", fontWeight: "900" }}>
+                          <th key={pr} className="print-header-blue" style={{ border: "1.5px solid #000000", padding: "5px 2px", textAlign: "center", fontWeight: "900", backgroundColor: "#d9e1f2" }}>
                             {pr}<br/>
                             <span style={{ fontSize: "7pt", fontWeight: "800" }}>({periodTimings[pr] || DEFAULT_PERIOD_TIMINGS[pr]})</span>
                           </th>
@@ -9028,34 +9044,53 @@ th, td {
                     <tbody>
                       {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"].map((day, dIdx) => {
                         const shortDay = ["MON", "TUE", "WED", "THU", "FRI"][dIdx];
+                        const getFacCell = (period) => {
+                          const slot = getFacultySlot(facName, day, period);
+                          const isOccupied = slot && slot.occupied;
+                          if (!isOccupied) return { text: "", occupied: false, formattedClass: "", subLabel: "" };
+                          const formattedClass = slot.classKey ? slot.classKey.replace("-", " – ") : "";
+                          const subLabel = slot.shortName || slot.subjectCode || "";
+                          return {
+                            text: `${formattedClass}|${subLabel}`,
+                            occupied: true,
+                            formattedClass,
+                            subLabel
+                          };
+                        };
+
+                        const facGroups = [
+                          ...groupSessionPeriods([1, 2], getFacCell),
+                          ...groupSessionPeriods([3, 4], getFacCell),
+                          ...groupSessionPeriods([5, 6, 7], getFacCell)
+                        ];
+
                         return (
                           <tr key={day} style={{ height: "42px" }}>
-                            <td style={{ border: "1.5px solid #000000", background: "#f8fafc", fontWeight: "900", textAlign: "center", padding: "4px", fontSize: "9.5pt" }}>
+                            <td className="print-day-green" style={{ border: "1.5px solid #000000", backgroundColor: "#e2efda", fontWeight: "900", textAlign: "center", padding: "4px", fontSize: "9.5pt" }}>
                               {shortDay}
                             </td>
-                            {[1, 2, 3, 4, 5, 6, 7].map(period => {
-                              const slot = getFacultySlot(facName, day, period);
-                              const isOccupied = slot && slot.occupied;
-                              const formattedClass = isOccupied ? (slot.classKey ? slot.classKey.replace("-", " – ") : "") : "";
-                              return (
-                                <td key={period} style={{ border: "1.5px solid #000000", textAlign: "center", padding: "4px", fontWeight: "900", fontSize: "9pt" }}>
-                                  {isOccupied ? (
-                                    <div>
-                                      <div style={{ fontWeight: "900", fontSize: "9.5pt", color: "#000000", lineHeight: 1.2 }}>
-                                        {formattedClass}
-                                      </div>
-                                      {(slot.shortName || slot.subjectCode) && (
-                                        <div style={{ fontWeight: "800", fontSize: "8pt", color: "#000000", marginTop: "2px" }}>
-                                          {slot.shortName || slot.subjectCode}
-                                        </div>
-                                      )}
+                            {facGroups.map((grp, gIdx) => (
+                              <td
+                                key={`${grp.periods.join("-")}-${gIdx}`}
+                                colSpan={grp.colSpan}
+                                style={{ border: "1.5px solid #000000", textAlign: "center", padding: "4px", fontWeight: "900", fontSize: "9pt" }}
+                              >
+                                {grp.occupied ? (
+                                  <div>
+                                    <div style={{ fontWeight: "900", fontSize: "9.5pt", color: "#000000", lineHeight: 1.2 }}>
+                                      {grp.formattedClass}
                                     </div>
-                                  ) : (
-                                    <span style={{ color: "#000000", fontWeight: "700" }}>-</span>
-                                  )}
-                                </td>
-                              );
-                            })}
+                                    {grp.subLabel && (
+                                      <div style={{ fontWeight: "800", fontSize: "8pt", color: "#000000", marginTop: "2px" }}>
+                                        {grp.subLabel}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span style={{ color: "#000000", fontWeight: "700" }}>-</span>
+                                )}
+                              </td>
+                            ))}
                           </tr>
                         );
                       })}
@@ -9091,6 +9126,19 @@ th, td {
 
       {/* Global CSS for Print Optimization & In-Place Print Editing */}
       <style>{`
+        /* Official Timetable Print Colors */
+        .print-header-blue,
+        .print-header-blue th {
+          background-color: #d9e1f2 !important;
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+        }
+        .print-day-green {
+          background-color: #e2efda !important;
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+        }
+
         /* Live In-Place Print Editing Hover & Focus Cues */
         .class-print-sheet [contenteditable]:hover,
         .faculty-print-sheet [contenteditable]:hover {
@@ -9134,6 +9182,29 @@ th, td {
             background: #ffffff !important;
             color: #000000 !important;
             overflow: visible !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+
+          /* Force table header & day column colors even when Background graphics checkbox is off */
+          .print-header-blue,
+          .print-header-blue th,
+          #official-class-print-area .print-header-blue,
+          #official-class-print-area .print-header-blue th,
+          #official-faculty-print-area .print-header-blue,
+          #official-faculty-print-area .print-header-blue th {
+            background-color: #d9e1f2 !important;
+            background: #d9e1f2 !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          .print-day-green,
+          #official-class-print-area .print-day-green,
+          #official-faculty-print-area .print-day-green {
+            background-color: #e2efda !important;
+            background: #e2efda !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
           }
 
           /* When modal is open, hide the main app in background */
