@@ -896,7 +896,36 @@ export default function TimetableManager() {
     }
   };
 
-  // 5. Lock or Unlock Timetable Schedule (Finalize)
+  // Year-Wise Lock Helpers & States
+  const normalizeYearTag = (y) => String(y || "").replace(/\s*Year\s*/i, "").trim().toUpperCase();
+
+  const availableScheduleYears = useMemo(() => {
+    const order = ["I", "II", "III", "IV"];
+    const found = new Set();
+    (timetableSchedule?.classes || []).forEach(c => {
+      const y = normalizeYearTag(c?.year);
+      if (y) found.add(y);
+    });
+    if (found.size === 0) {
+      allocations.forEach(a => {
+        const y = normalizeYearTag(a?.year);
+        if (y) found.add(y);
+      });
+    }
+    return order.filter(y => found.has(y));
+  }, [timetableSchedule, allocations]);
+
+  const lockedYearsList = useMemo(() => {
+    if (!timetableSchedule) return [];
+    if (timetableSchedule.isLocked) return availableScheduleYears;
+    return (timetableSchedule.lockedYears || []).map(normalizeYearTag).filter(Boolean);
+  }, [timetableSchedule, availableScheduleYears]);
+
+  const unlockedYearsList = useMemo(() => {
+    return availableScheduleYears.filter(y => !lockedYearsList.includes(y));
+  }, [availableScheduleYears, lockedYearsList]);
+
+  // 5. Lock or Unlock Timetable Schedule (Finalize All)
   const handleToggleLock = async () => {
     if (!timetableSchedule) return;
     const willLock = !timetableSchedule.isLocked;
@@ -924,6 +953,127 @@ export default function TimetableManager() {
     } finally {
       setLockingSchedule(false);
     }
+  };
+
+  // 5B. Year-Wise Lock / Unlock Toggle (e.g. Lock II & IV Year while unlocking III Year)
+  const handleToggleYearLock = async (yearTag) => {
+    if (!timetableSchedule || !timetableSchedule.classes || timetableSchedule.classes.length === 0) {
+      return showAlert("Generate a timetable first before locking individual years.", "info");
+    }
+    const yTag = normalizeYearTag(yearTag);
+    const isCurrentlyLocked = timetableSchedule.isLocked || lockedYearsList.includes(yTag);
+    const willLock = !isCurrentlyLocked;
+    try {
+      setLockingSchedule(true);
+      const res = await API.put("/api/timetable/lock-years", {
+        department,
+        academicYear,
+        semesterType,
+        year: yTag,
+        locked: willLock,
+        lockedBy: "Admin"
+      });
+      if (res.data?.success) {
+        setTimetableSchedule(prev => prev ? {
+          ...prev,
+          isLocked: Boolean(res.data.isLocked),
+          lockedYears: res.data.lockedYears || []
+        } : prev);
+        showAlert(res.data.message, willLock ? "success" : "info");
+      }
+    } catch (err) {
+      showAlert("Year lock failed: " + (err.response?.data?.error || err.message), "error");
+    } finally {
+      setLockingSchedule(false);
+    }
+  };
+
+  // Shared UI bar for Year-Wise Lock & Selective Regeneration (used in both Tab 1 & Tab 2)
+  const renderYearLockControlBar = (includeRegenerateBtn = false) => {
+    if (!timetableSchedule || !timetableSchedule.classes || timetableSchedule.classes.length === 0 || availableScheduleYears.length === 0) {
+      return null;
+    }
+    return (
+      <div style={{
+        marginTop: "0.85rem",
+        paddingTop: "0.75rem",
+        borderTop: "1px dashed rgba(255, 255, 255, 0.12)",
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "center",
+        flexWrap: "wrap",
+        gap: "10px"
+      }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          <span style={{ fontSize: "0.78rem", fontWeight: "800", color: "var(--text-muted)", display: "inline-flex", alignItems: "center", gap: "5px" }}>
+            <Lock size={14} style={{ color: "#10b981" }} />
+            <span>YEAR-WISE LOCK (Click OK Years to Lock/Protect):</span>
+          </span>
+          {availableScheduleYears.map(yr => {
+            const isYrLocked = timetableSchedule.isLocked || lockedYearsList.includes(yr);
+            return (
+              <button
+                key={yr}
+                type="button"
+                onClick={() => handleToggleYearLock(yr)}
+                disabled={lockingSchedule}
+                title={isYrLocked
+                  ? `${yr} Year is LOCKED (Protected). Click to UNLOCK so only ${yr} Year can regenerate.`
+                  : `${yr} Year is UNLOCKED (Will regenerate). Click to LOCK & protect ${yr} Year.`}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                  padding: "4px 12px",
+                  borderRadius: "20px",
+                  fontSize: "0.78rem",
+                  fontWeight: "800",
+                  cursor: "pointer",
+                  transition: "all 0.15s ease",
+                  background: isYrLocked ? "rgba(16, 185, 129, 0.18)" : "rgba(245, 158, 11, 0.15)",
+                  color: isYrLocked ? "#34d399" : "#fbbf24",
+                  border: isYrLocked ? "1px solid rgba(16, 185, 129, 0.5)" : "1px dashed rgba(245, 158, 11, 0.5)"
+                }}
+              >
+                {isYrLocked ? <Lock size={12} /> : <Unlock size={12} />}
+                <span>{yr} Year {isYrLocked ? "Locked" : "Unlocked"}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {includeRegenerateBtn && !timetableSchedule.isLocked && lockedYearsList.length > 0 && unlockedYearsList.length > 0 && (
+          <button
+            type="button"
+            className="btn"
+            onClick={handleGenerateTimetable}
+            disabled={generating}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              padding: "5px 14px",
+              borderRadius: "8px",
+              fontSize: "0.8rem",
+              fontWeight: "800",
+              background: "linear-gradient(135deg, #f59e0b, #d97706)",
+              color: "#ffffff",
+              border: "none",
+              cursor: generating ? "wait" : "pointer",
+              boxShadow: "0 4px 12px rgba(245, 158, 11, 0.35)"
+            }}
+            title={`Regenerates ONLY ${unlockedYearsList.join(", ")} Year while preserving locked years (${lockedYearsList.join(", ")}) with ZERO staff clashes!`}
+          >
+            <RefreshCw size={14} className={generating ? "spin" : ""} />
+            <span>
+              {generating
+                ? `Regenerating ${unlockedYearsList.join(", ")} Yr...`
+                : `🔄 Regenerate ${unlockedYearsList.join(", ")} Year Only`}
+            </span>
+          </button>
+        )}
+      </div>
+    );
   };
 
   const [savingSchedule, setSavingSchedule] = useState(false);
@@ -1567,11 +1717,16 @@ export default function TimetableManager() {
     }
   };
 
-  // Generate Clash-Free Timetable
+  // Generate Clash-Free Timetable (supports Year-Wise Lock: skips locked years & keeps staff clash-free!)
   const handleGenerateTimetable = async () => {
-    // Check if timetable is locked
+    // Check if full timetable is locked
     if (timetableSchedule?.isLocked) {
-      return showAlert("🔒 Timetable is LOCKED (Finalized)! Please unlock it in the Schedule view before generating a new timetable.", "error");
+      return showAlert("🔒 Full Timetable is LOCKED! Unlock the year(s) you want to regenerate (e.g. click 🔒 III Yr pill in Schedule view).", "error");
+    }
+
+    const activeLockedYears = (timetableSchedule?.lockedYears || []).map(normalizeYearTag).filter(Boolean);
+    if (availableScheduleYears.length > 0 && availableScheduleYears.every(y => activeLockedYears.includes(y))) {
+      return showAlert("🔒 All Years are currently LOCKED! Unlock at least one year (e.g. III Year) to regenerate.", "error");
     }
 
     // Check if at least some subjects have staff assigned
@@ -1601,28 +1756,36 @@ export default function TimetableManager() {
       localStorage.setItem("timetable_coordinators", JSON.stringify(coordinators));
       localStorage.setItem("timetable_period_timings", JSON.stringify(periodTimings));
 
-      // Call generation algorithm
+      // Call generation algorithm (passes lockedYears so locked years stay frozen & staff busy!)
       const res = await API.post("/api/timetable/generate", {
         department,
         academicYear,
         semesterType,
         allocations,
         classAdvisors,
-        timings: periodTimings
+        timings: periodTimings,
+        lockedYears: activeLockedYears
       });
 
       if (res.data.success) {
+        const prevSelectedKey = selectedClassKey;
         setTimetableSchedule(res.data);
         setFacultySchedules(res.data.facultySchedules || {});
         if (res.data.classes && res.data.classes.length > 0) {
-          setSelectedClassKey(res.data.classes[0].classKey);
+          const keepCurrent = prevSelectedKey && res.data.classes.some(c => c.classKey === prevSelectedKey);
+          const firstUnlocked = res.data.classes.find(c => !activeLockedYears.includes(normalizeYearTag(c.year)));
+          setSelectedClassKey(keepCurrent ? prevSelectedKey : (firstUnlocked?.classKey || res.data.classes[0].classKey));
         }
         const incomplete = (res.data.classSummary || []).filter(c => (c.unplacedSubjects && c.unplacedSubjects.length > 0));
         if (incomplete.length > 0) {
           const detailStr = incomplete.map(c => `${c.classKey} (${c.unplacedSubjects.map(u => `${u.subjectCode}: ${u.placed}/${u.required}`).join(", ")})`).join(" | ");
           showAlert(`Timetable generated with constraint warnings: ${detailStr}`, "error");
         } else {
-          showAlert("⚡ Clash-Free Timetable Generated Successfully with Full 35-Period Coverage!");
+          showAlert(
+            activeLockedYears.length > 0
+              ? `⚡ ${res.data.message || "Unlocked year(s) regenerated clash-free while preserving locked years!"}`
+              : "⚡ Clash-Free Timetable Generated Successfully with Full 35-Period Coverage!"
+          );
         }
         fetchHistory();
         setActiveSubTab("schedule");
@@ -1710,6 +1873,10 @@ export default function TimetableManager() {
   const handleOpenSlotEdit = (classKey, day, slot) => {
     if (timetableSchedule?.isLocked) {
       return showAlert("🔒 Timetable is LOCKED (Finalized)! Unlock it first to edit slots.", "error");
+    }
+    const clsYear = normalizeYearTag(classKey?.split("-")?.[0]);
+    if (lockedYearsList.includes(clsYear)) {
+      return showAlert(`🔒 ${clsYear} Year is LOCKED! Unlock ${clsYear} Year in the Year-Wise Lock bar above to edit its slots.`, "error");
     }
     const isFree = !slot || slot.type === "Free" || slot.subjectCode === "FREE" || (slot.shortName || "").toUpperCase() === "FREE" || (slot.shortName || "").toUpperCase() === "TUT";
     const slotType = slot?.type || "Theory";
@@ -3938,29 +4105,41 @@ th, td {
                 <button 
                   className="btn btn-primary" 
                   onClick={handleGenerateTimetable} 
-                  disabled={generating || timetableSchedule?.isLocked}
+                  disabled={generating || timetableSchedule?.isLocked || (availableScheduleYears.length > 0 && unlockedYearsList.length === 0)}
                   style={{
-                    background: timetableSchedule?.isLocked 
+                    background: (timetableSchedule?.isLocked || (availableScheduleYears.length > 0 && unlockedYearsList.length === 0))
                       ? "#64748b" 
                       : "linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)",
                     display: "flex",
                     alignItems: "center",
                     gap: "8px",
                     fontWeight: "700",
-                    boxShadow: timetableSchedule?.isLocked ? "none" : "0 4px 15px rgba(99, 102, 241, 0.35)",
-                    cursor: timetableSchedule?.isLocked ? "not-allowed" : "pointer"
+                    boxShadow: (timetableSchedule?.isLocked || (availableScheduleYears.length > 0 && unlockedYearsList.length === 0)) ? "none" : "0 4px 15px rgba(99, 102, 241, 0.35)",
+                    cursor: (timetableSchedule?.isLocked || (availableScheduleYears.length > 0 && unlockedYearsList.length === 0)) ? "not-allowed" : "pointer"
                   }}
-                  title={timetableSchedule?.isLocked ? "Timetable is Locked! Unlock in Schedule view to re-generate." : ""}
+                  title={timetableSchedule?.isLocked
+                    ? "Timetable is Locked! Unlock in Schedule view to re-generate."
+                    : (lockedYearsList.length > 0 && unlockedYearsList.length > 0
+                        ? `Preserves locked years (${lockedYearsList.join(", ")}) & regenerates ONLY ${unlockedYearsList.join(", ")} Year clash-free!`
+                        : "Generate Clash-Free Timetable for all unlocked years")}
                 >
-                  {timetableSchedule?.isLocked ? <Lock size={18} /> : <Sparkles size={18} />}
+                  {(timetableSchedule?.isLocked || (availableScheduleYears.length > 0 && unlockedYearsList.length === 0)) ? <Lock size={18} /> : <Sparkles size={18} />}
                   <span>
                     {generating 
                       ? "Generating Clash-Free..." 
-                      : (timetableSchedule?.isLocked ? "🔒 Timetable Locked (Finalized)" : "⚡ Auto-Generate Timetable")}
+                      : timetableSchedule?.isLocked 
+                        ? "🔒 Timetable Locked (Finalized)" 
+                        : (lockedYearsList.length > 0 && unlockedYearsList.length === 0
+                            ? "🔒 All Years Locked"
+                            : (lockedYearsList.length > 0
+                                ? `⚡ Regenerate ${unlockedYearsList.join(", ")} Yr Only (${lockedYearsList.join(", ")} Locked)`
+                                : "⚡ Auto-Generate Timetable"))}
                   </span>
                 </button>
               </div>
             </div>
+
+            {renderYearLockControlBar(false)}
 
             {/* Filter & Quick Reallocate Banner */}
             {selectedStaffFilter && (
@@ -4974,6 +5153,8 @@ th, td {
               </div>
 
             </div>
+
+            {renderYearLockControlBar(true)}
           </div>
 
           {/* SCHEDULE GRID DISPLAY */}
@@ -4997,7 +5178,7 @@ th, td {
               <div className="glass-card" style={{ padding: "1.75rem", borderRadius: "16px" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.25rem", borderBottom: "1px solid var(--border-color)", paddingBottom: "0.75rem", flexWrap: "wrap", gap: "10px" }}>
                   <div>
-                    <h2 style={{ margin: 0, fontSize: "1.4rem", fontWeight: "800", color: "var(--text-color)", display: "flex", alignItems: "center", gap: "10px" }}>
+                    <h2 style={{ margin: 0, fontSize: "1.4rem", fontWeight: "800", color: "var(--text-color)", display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
                       Class Schedule: {currentClassSchedule.year} Year - Section {currentClassSchedule.section}
                       {timetableSchedule?.isLocked ? (
                         <span style={{
@@ -5013,6 +5194,21 @@ th, td {
                           fontWeight: "800"
                         }}>
                           🔒 FINALIZED & SAVED IN DB
+                        </span>
+                      ) : lockedYearsList.includes(normalizeYearTag(currentClassSchedule.year)) ? (
+                        <span style={{
+                          fontSize: "0.75rem",
+                          padding: "3px 10px",
+                          borderRadius: "6px",
+                          background: "rgba(16, 185, 129, 0.15)",
+                          color: "#10b981",
+                          border: "1px solid rgba(16, 185, 129, 0.4)",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "4px",
+                          fontWeight: "800"
+                        }}>
+                          🔒 {currentClassSchedule.year} YEAR LOCKED (PROTECTED)
                         </span>
                       ) : (
                         <span style={{
