@@ -230,6 +230,8 @@ export default function TimetableManager() {
 
   // Key to reset in-place edits in print preview without reloading
   const [printSheetKey, setPrintSheetKey] = useState(0);
+  // Optional archived history schedule when printing/exporting directly from History Preview
+  const [printSourceSchedule, setPrintSourceSchedule] = useState(null);
 
   // Printable Academic Year Override (for Print Modals)
   const [printAcademicYear, setPrintAcademicYear] = useState(() => {
@@ -2563,18 +2565,179 @@ export default function TimetableManager() {
     return timetableSchedule.classes.find(c => c.classKey === selectedClassKey) || timetableSchedule.classes[0];
   }, [timetableSchedule, selectedClassKey]);
 
+  const effectivePrintSchedule = printSourceSchedule || timetableSchedule;
+
+  // Lookup a faculty member's slot from the currently targeted print schedule (Active or History Preview)
+  const getPrintFacultySlot = useCallback((facName, day, period) => {
+    if (!printSourceSchedule) {
+      return getFacultySlot(facName, day, period);
+    }
+    if (!facName || !printSourceSchedule?.classes) {
+      return {
+        period,
+        time: periodTimings[period] || DEFAULT_PERIOD_TIMINGS[period],
+        occupied: false,
+        type: "Free"
+      };
+    }
+    for (const cls of printSourceSchedule.classes) {
+      const daySlots = cls.days?.[day];
+      const slot = Array.isArray(daySlots) ? daySlots.find(s => s && s.period === period) : null;
+      if (slot && slot.type !== "Free" && slot.subjectCode !== "FREE") {
+        const facList = slot.facultyNames && slot.facultyNames.length > 0 ? slot.facultyNames : (slot.facultyName ? [slot.facultyName] : []);
+        if (facList.some(fn => isSameFacultyName(fn, facName))) {
+          return {
+            period,
+            time: slot.time || periodTimings[period] || DEFAULT_PERIOD_TIMINGS[period],
+            occupied: true,
+            classKey: cls.classKey,
+            subjectCode: slot.subjectCode,
+            subjectName: slot.subjectName,
+            shortName: slot.shortName || slot.subjectCode,
+            type: slot.type || "Theory",
+            isTraining: slot.isTraining,
+            difficulty: slot.difficulty,
+            room: slot.room
+          };
+        }
+      }
+    }
+    return {
+      period,
+      time: periodTimings[period] || DEFAULT_PERIOD_TIMINGS[period],
+      occupied: false,
+      type: "Free"
+    };
+  }, [printSourceSchedule, getFacultySlot, periodTimings]);
+
+  // Compute weekly hours directly from the targeted print schedule
+  const getPrintFacultyTotalHours = useCallback((facName) => {
+    if (!facName) return 0;
+    let total = 0;
+    DAYS.forEach(day => {
+      PERIODS.forEach(pr => {
+        const sl = getPrintFacultySlot(facName, day, pr);
+        if (sl && sl.occupied && sl.type !== "Free" && sl.subjectCode !== "FREE") total++;
+      });
+    });
+    return total;
+  }, [getPrintFacultySlot]);
+
+  // Extract deduplicated Course & Faculty breakdown for a class (uses snapshot slots when printing History)
+  const getClassCourseListForPrint = useCallback((cls) => {
+    if (!cls) return [];
+    const clsAllocs = allocations.filter(a => {
+      const yrMatch = isSameYear(a.year, cls.year);
+      const secMatch = !a.section || a.section === "All" || a.section === cls.section;
+      return yrMatch && secMatch;
+    });
+
+    const slotCourseMap = {};
+    DAYS.forEach(day => {
+      (cls.days?.[day] || []).forEach(slot => {
+        if (!slot || slot.type === "Free" || slot.subjectCode === "FREE") return;
+        const sc = (slot.shortName || "").toUpperCase();
+        const code = (slot.subjectCode || "").trim().toUpperCase();
+        if (!code && !sc) return;
+        const key = code || sc;
+        const facs = slot.facultyNames && slot.facultyNames.length > 0
+          ? slot.facultyNames.filter(f => f && f !== "-")
+          : (slot.facultyName && slot.facultyName !== "-" ? [slot.facultyName] : []);
+        if (!slotCourseMap[key]) {
+          slotCourseMap[key] = {
+            subjectCode: slot.subjectCode || slot.shortName,
+            subjectName: slot.subjectName || slot.shortName || slot.subjectCode,
+            shortName: slot.shortName || slot.subjectCode,
+            type: slot.type || "Theory",
+            facultyNames: facs
+          };
+        } else if (slotCourseMap[key].facultyNames.length === 0 && facs.length > 0) {
+          slotCourseMap[key].facultyNames = facs;
+        }
+      });
+    });
+
+    if (printSourceSchedule) {
+      // Build primarily from the historical snapshot's own slots + fallback to allocations metadata if missing
+      const mergedList = Object.values(slotCourseMap).map(item => {
+        const allocMatch = clsAllocs.find(a =>
+          (a.subjectCode || "").trim().toUpperCase() === (item.subjectCode || "").trim().toUpperCase()
+        );
+        return {
+          ...item,
+          subjectName: allocMatch?.subjectName || item.subjectName,
+          shortName: allocMatch?.shortName || item.shortName
+        };
+      });
+      return mergedList;
+    }
+
+    const seenCodes = new Set();
+    return clsAllocs.filter(a => {
+      const code = (a.subjectCode || a.code || "").trim().toUpperCase();
+      if (!code) return true;
+      if (seenCodes.has(code)) return false;
+      seenCodes.add(code);
+      return true;
+    });
+  }, [allocations, printSourceSchedule]);
+
+  // Extract a faculty member's subject breakdown (reads snapshot classes directly when printing from History)
+  const getFacultyAllocsForPrint = useCallback((facName) => {
+    const extractFromClasses = (classesArr) => {
+      const extractedMap = {};
+      (classesArr || []).forEach(cls => {
+        DAYS.forEach(d => {
+          (cls.days?.[d] || []).forEach(slot => {
+            if (!slot || slot.type === "Free" || slot.subjectCode === "FREE") return;
+            const facs = slot.facultyNames && slot.facultyNames.length > 0 ? slot.facultyNames : (slot.facultyName ? [slot.facultyName] : []);
+            if (facs.some(fn => isSameFacultyName(fn, facName))) {
+              const key = `${cls.classKey}_${slot.subjectCode || slot.shortName}`;
+              if (!extractedMap[key]) {
+                extractedMap[key] = {
+                  year: cls.year,
+                  section: cls.section,
+                  subjectCode: slot.subjectCode || slot.shortName,
+                  subjectName: slot.subjectName || slot.shortName,
+                  shortName: slot.shortName,
+                  type: slot.type || "Theory",
+                  hoursPerWeek: 0,
+                  facultyNames: [facName]
+                };
+              }
+              extractedMap[key].hoursPerWeek++;
+            }
+          });
+        });
+      });
+      return Object.values(extractedMap);
+    };
+
+    if (printSourceSchedule) {
+      return extractFromClasses(printSourceSchedule.classes);
+    }
+
+    let facAllocs = allocations.filter(a => a.facultyNames && a.facultyNames.some(fn => isSameFacultyName(fn, facName)));
+    if (facAllocs.length === 0 && timetableSchedule?.classes) {
+      facAllocs = extractFromClasses(timetableSchedule.classes);
+    }
+    return facAllocs;
+  }, [allocations, timetableSchedule, printSourceSchedule]);
+
   // Selected classes to print in bulk (Select All) or single format
   const classesToPrint = useMemo(() => {
-    const all = timetableSchedule?.classes || [];
+    const all = effectivePrintSchedule?.classes || [];
     if (printClassSelection === "ALL") return all;
     if (printClassSelection && printClassSelection !== "CURRENT") {
       const match = all.filter(c => c.classKey === printClassSelection);
       if (match.length > 0) return match;
     }
-    return currentClassSchedule ? [currentClassSchedule] : all;
-  }, [timetableSchedule, printClassSelection, currentClassSchedule]);
+    return currentClassSchedule && all.some(c => c.classKey === currentClassSchedule.classKey)
+      ? [all.find(c => c.classKey === currentClassSchedule.classKey)]
+      : all;
+  }, [effectivePrintSchedule, printClassSelection, currentClassSchedule]);
 
-  // Active staff list with allocated workload or scheduled periods
+  // Active staff list with allocated workload or scheduled periods (Active Schedule)
   const activeStaffList = useMemo(() => {
     if (!Array.isArray(staffList)) return [];
     return staffList.filter(s => {
@@ -2605,10 +2768,37 @@ export default function TimetableManager() {
     });
   }, [staffList, staffWorkloadMap, facultySchedules, timetableSchedule]);
 
+  // Active staff list specifically for the Print modal (supports History Preview snapshots accurately)
+  const printActiveStaffList = useMemo(() => {
+    if (!printSourceSchedule) return activeStaffList;
+    const foundNames = [];
+    const seen = new Set();
+    (printSourceSchedule.classes || []).forEach(cls => {
+      DAYS.forEach(day => {
+        (cls.days?.[day] || []).forEach(sl => {
+          if (!sl || sl.type === "Free" || sl.subjectCode === "FREE") return;
+          const fList = sl.facultyNames && sl.facultyNames.length > 0 ? sl.facultyNames : (sl.facultyName ? [sl.facultyName] : []);
+          fList.forEach(fn => {
+            const clean = String(fn || "").trim();
+            if (!clean || clean === "-") return;
+            const staffMatch = staffList.find(s => isSameFacultyName(s.name, clean));
+            const display = staffMatch ? staffMatch.name : clean;
+            const key = display.toLowerCase();
+            if (!seen.has(key)) {
+              seen.add(key);
+              foundNames.push(staffMatch || { name: display });
+            }
+          });
+        });
+      });
+    });
+    return foundNames;
+  }, [printSourceSchedule, activeStaffList, staffList]);
+
   // Selected faculty routines to print in bulk (Select All Active / All Staff) or single format
   const facultyListToPrint = useMemo(() => {
     if (printFacultySelection === "ALL_ACTIVE") {
-      const activeNames = activeStaffList.map(s => s.name);
+      const activeNames = printActiveStaffList.map(s => s.name);
       return activeNames.length > 0 ? activeNames : (staffList.length > 0 ? staffList.map(s => s.name) : []);
     }
     if (printFacultySelection === "ALL_STAFF") {
@@ -2620,8 +2810,10 @@ export default function TimetableManager() {
     if (selectedFacultyView) {
       return [selectedFacultyView];
     }
-    return staffList.length > 0 ? [staffList[0].name] : [];
-  }, [printFacultySelection, activeStaffList, staffList, selectedFacultyView]);
+    return printActiveStaffList.length > 0
+      ? [printActiveStaffList[0].name]
+      : (staffList.length > 0 ? [staffList[0].name] : []);
+  }, [printFacultySelection, printActiveStaffList, staffList, selectedFacultyView]);
 
   // Merge consecutive identical non-empty slots within a continuous session block (e.g. [1,2], [3,4], [5,6,7])
   const groupSessionPeriods = (periods, getSlotData) => {
@@ -2651,12 +2843,25 @@ export default function TimetableManager() {
     return groups;
   };
 
+  const resolveExportClasses = (selection) => {
+    const all = effectivePrintSchedule?.classes || [];
+    if (selection === "ALL") return all;
+    if (selection && selection !== "CURRENT") {
+      const match = all.filter(c => c.classKey === selection);
+      if (match.length > 0) return match;
+    }
+    const fallback = currentClassSchedule && all.some(c => c.classKey === currentClassSchedule.classKey)
+      ? all.find(c => c.classKey === currentClassSchedule.classKey)
+      : all[0];
+    return fallback ? [fallback] : [];
+  };
+
   // ==========================================
   // 1. CLASS TIMETABLE EXCEL EXPORT (.xlsx)
   // ==========================================
   const handleExportClassExcel = (selection = "CURRENT") => {
     try {
-      const classes = selection === "ALL" ? (timetableSchedule?.classes || []) : [currentClassSchedule].filter(Boolean);
+      const classes = resolveExportClasses(selection);
       if (!classes.length) {
         return showAlert("No class schedule available to export", "error");
       }
@@ -2765,20 +2970,7 @@ export default function TimetableManager() {
         wsData.push(["COURSE & FACULTY ALLOCATION DETAILS"]);
         wsData.push(["S.No", "Course Code", "Course Name", "Abbreviation", "Faculty Name, Designation & Dept"]);
 
-        const clsAllocs = allocations.filter(a => {
-          const yrMatch = isSameYear(a.year, cls.year);
-          const secMatch = !a.section || a.section === "All" || a.section === cls.section;
-          return yrMatch && secMatch;
-        });
-
-        const seenCodes = new Set();
-        const uniqueClsAllocs = clsAllocs.filter(a => {
-          const code = (a.subjectCode || a.code || "").trim().toUpperCase();
-          if (!code) return true;
-          if (seenCodes.has(code)) return false;
-          seenCodes.add(code);
-          return true;
-        });
+        const uniqueClsAllocs = getClassCourseListForPrint(cls);
 
         uniqueClsAllocs.forEach((a, idx) => {
           const facStr = a.facultyNames && a.facultyNames.length > 0
@@ -2843,7 +3035,7 @@ export default function TimetableManager() {
   // ==========================================
   const handleExportClassWord = (selection = "CURRENT") => {
     try {
-      const classes = selection === "ALL" ? (timetableSchedule?.classes || []) : [currentClassSchedule].filter(Boolean);
+      const classes = resolveExportClasses(selection);
       if (!classes.length) {
         return showAlert("No class schedule available to export", "error");
       }
@@ -2904,20 +3096,7 @@ th, td {
 `;
 
       classes.forEach((cls, cIdx) => {
-        const clsAllocs = allocations.filter(a => {
-          const yrMatch = isSameYear(a.year, cls.year);
-          const secMatch = !a.section || a.section === "All" || a.section === cls.section;
-          return yrMatch && secMatch;
-        });
-
-        const seenCodes = new Set();
-        const uniqueClsAllocs = clsAllocs.filter(a => {
-          const code = (a.subjectCode || a.code || "").trim().toUpperCase();
-          if (!code) return true;
-          if (seenCodes.has(code)) return false;
-          seenCodes.add(code);
-          return true;
-        });
+        const uniqueClsAllocs = getClassCourseListForPrint(cls);
 
         if (cIdx > 0) {
           htmlContent += `<div class="page-break"></div>`;
@@ -3106,9 +3285,9 @@ th, td {
   // ==========================================
   const handleExportFacultyExcel = (selection = "CURRENT") => {
     try {
-      const facNames = selection === "ALL_ACTIVE" || selection === "ALL"
+      const facNames = (selection === "ALL_ACTIVE" || selection === "ALL" || selection === "ALL_STAFF")
         ? facultyListToPrint
-        : [selectedFacultyView || staffList[0]?.name].filter(Boolean);
+        : (selection && selection !== "CURRENT" ? [selection] : [selectedFacultyView || staffList[0]?.name].filter(Boolean));
 
       if (!facNames.length) {
         return showAlert("No faculty routine available to export", "error");
@@ -3117,35 +3296,7 @@ th, td {
       const wb = XLSX.utils.book_new();
 
       facNames.forEach(facName => {
-        let facAllocs = allocations.filter(a => a.facultyNames && a.facultyNames.some(fn => isSameFacultyName(fn, facName)));
-        if (facAllocs.length === 0 && timetableSchedule?.classes) {
-          const extractedMap = {};
-          timetableSchedule.classes.forEach(cls => {
-            DAYS.forEach(d => {
-              (cls.days?.[d] || []).forEach(slot => {
-                if (!slot || slot.type === "Free" || slot.subjectCode === "FREE") return;
-                const facs = slot.facultyNames && slot.facultyNames.length > 0 ? slot.facultyNames : (slot.facultyName ? [slot.facultyName] : []);
-                if (facs.some(fn => isSameFacultyName(fn, facName))) {
-                  const key = `${cls.classKey}_${slot.subjectCode}`;
-                  if (!extractedMap[key]) {
-                    extractedMap[key] = {
-                      year: cls.year,
-                      section: cls.section,
-                      subjectCode: slot.subjectCode,
-                      subjectName: slot.subjectName || slot.shortName,
-                      shortName: slot.shortName,
-                      type: slot.type || "Theory",
-                      hoursPerWeek: 0,
-                      facultyNames: [facName]
-                    };
-                  }
-                  extractedMap[key].hoursPerWeek++;
-                }
-              });
-            });
-          });
-          facAllocs = Object.values(extractedMap);
-        }
+        const facAllocs = getFacultyAllocsForPrint(facName);
 
         const theoryList = facAllocs.filter(a => !(a.type || "").toLowerCase().includes("lab"));
         const labList = facAllocs.filter(a => (a.type || "").toLowerCase().includes("lab"));
@@ -3161,6 +3312,7 @@ th, td {
         }
 
         const wsData = [];
+        const merges = [];
         wsData.push(["MUTHAYAMMAL ENGINEERING COLLEGE (AUTONOMOUS)"]);
         wsData.push(["DEPARTMENT OF COMPUTER SCIENCE AND ENGINEERING"]);
         wsData.push([`INDIVIDUAL FACULTY ROUTINE & WORKLOAD - ${semesterType.toUpperCase()} SEMESTER [${academicYear}]`]);
@@ -3184,16 +3336,34 @@ th, td {
           periodTimings[7] || "03:35-04:30"
         ]);
 
+        const facGridStartRow = wsData.length;
         const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
         const shortDays = ["MON", "TUE", "WED", "THU", "FRI"];
         days.forEach((day, dIdx) => {
           const getSlotText = (p) => {
-            const s = getFacultySlot(facName, day, p);
+            const s = getPrintFacultySlot(facName, day, p);
             if (!s || !s.occupied) return "Free";
             const cName = s.classKey || "";
             const sub = s.shortName || s.subjectCode || "";
             return `${cName} ${sub}`.trim();
           };
+
+          const rowIdx = facGridStartRow + dIdx;
+          const addFacMerges = (periods, startCol) => {
+            const groups = groupSessionPeriods(periods, p => {
+              const s = getPrintFacultySlot(facName, day, p);
+              if (!s || !s.occupied) return { text: "" };
+              return { text: `${s.classKey || ""} ${s.shortName || s.subjectCode || ""}`.trim() };
+            });
+            let col = startCol;
+            groups.forEach(g => {
+              if (g.colSpan > 1) merges.push({ s: { r: rowIdx, c: col }, e: { r: rowIdx, c: col + g.colSpan - 1 } });
+              col += g.colSpan;
+            });
+          };
+          addFacMerges([1, 2], 1);
+          addFacMerges([3, 4], 4);
+          addFacMerges([5, 6, 7], 7);
 
           wsData.push([
             shortDays[dIdx],
@@ -3208,6 +3378,8 @@ th, td {
             getSlotText(7)
           ]);
         });
+        merges.push({ s: { r: facGridStartRow, c: 3 }, e: { r: facGridStartRow + 4, c: 3 } });
+        merges.push({ s: { r: facGridStartRow, c: 6 }, e: { r: facGridStartRow + 4, c: 6 } });
 
         wsData.push([]);
         wsData.push(["ASSIGNED COURSES & WORKLOAD BREAKDOWN"]);
@@ -3268,9 +3440,9 @@ th, td {
   // ==========================================
   const handleExportFacultyWord = (selection = "CURRENT") => {
     try {
-      const facNames = selection === "ALL_ACTIVE" || selection === "ALL"
+      const facNames = (selection === "ALL_ACTIVE" || selection === "ALL" || selection === "ALL_STAFF")
         ? facultyListToPrint
-        : [selectedFacultyView || staffList[0]?.name].filter(Boolean);
+        : (selection && selection !== "CURRENT" ? [selection] : [selectedFacultyView || staffList[0]?.name].filter(Boolean));
 
       if (!facNames.length) {
         return showAlert("No faculty routine available to export", "error");
@@ -3332,35 +3504,7 @@ th, td {
 `;
 
       facNames.forEach((facName, fIdx) => {
-        let facAllocs = allocations.filter(a => a.facultyNames && a.facultyNames.some(fn => isSameFacultyName(fn, facName)));
-        if (facAllocs.length === 0 && timetableSchedule?.classes) {
-          const extractedMap = {};
-          timetableSchedule.classes.forEach(cls => {
-            DAYS.forEach(d => {
-              (cls.days?.[d] || []).forEach(slot => {
-                if (!slot || slot.type === "Free" || slot.subjectCode === "FREE") return;
-                const facs = slot.facultyNames && slot.facultyNames.length > 0 ? slot.facultyNames : (slot.facultyName ? [slot.facultyName] : []);
-                if (facs.some(fn => isSameFacultyName(fn, facName))) {
-                  const key = `${cls.classKey}_${slot.subjectCode}`;
-                  if (!extractedMap[key]) {
-                    extractedMap[key] = {
-                      year: cls.year,
-                      section: cls.section,
-                      subjectCode: slot.subjectCode,
-                      subjectName: slot.subjectName || slot.shortName,
-                      shortName: slot.shortName,
-                      type: slot.type || "Theory",
-                      hoursPerWeek: 0,
-                      facultyNames: [facName]
-                    };
-                  }
-                  extractedMap[key].hoursPerWeek++;
-                }
-              });
-            });
-          });
-          facAllocs = Object.values(extractedMap);
-        }
+        const facAllocs = getFacultyAllocsForPrint(facName);
 
         const theoryList = facAllocs.filter(a => !(a.type || "").toLowerCase().includes("lab"));
         const labList = facAllocs.filter(a => (a.type || "").toLowerCase().includes("lab"));
@@ -3427,7 +3571,7 @@ th, td {
         const shortDays = ["MON", "TUE", "WED", "THU", "FRI"];
         days.forEach((day, dIdx) => {
           const getSlotText = (p) => {
-            const s = getFacultySlot(facName, day, p);
+            const s = getPrintFacultySlot(facName, day, p);
             if (!s || !s.occupied) return "";
             const cName = s.classKey || "";
             const sub = s.shortName || s.subjectCode || "";
@@ -7512,14 +7656,94 @@ th, td {
                       </div>
                     </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPrintSourceSchedule(previewHistoryItem);
+                          const targetClsKey = previewHistoryClassKey || previewSelectedClass?.classKey || previewHistoryItem.classes?.[0]?.classKey || "ALL";
+                          setPrintClassSelection(targetClsKey);
+                          setShowClassPrintModal(true);
+                        }}
+                        className="btn btn-primary"
+                        style={{
+                          fontSize: "0.8rem",
+                          fontWeight: "800",
+                          padding: "7px 12px",
+                          borderRadius: "8px",
+                          background: "linear-gradient(135deg, #2563eb, #1d4ed8)",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "5px",
+                          border: "none",
+                          color: "#fff",
+                          cursor: "pointer"
+                        }}
+                        title="Print selected class timetable from this history version"
+                      >
+                        <Printer size={14} />
+                        <span>Print Class</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPrintSourceSchedule(previewHistoryItem);
+                          setPrintClassSelection("ALL");
+                          setShowClassPrintModal(true);
+                        }}
+                        className="btn btn-primary"
+                        style={{
+                          fontSize: "0.8rem",
+                          fontWeight: "800",
+                          padding: "7px 12px",
+                          borderRadius: "8px",
+                          background: "linear-gradient(135deg, #0891b2, #0e7490)",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "5px",
+                          border: "none",
+                          color: "#fff",
+                          cursor: "pointer"
+                        }}
+                        title="Print ALL classes from this history version"
+                      >
+                        <span>🌟 Print ALL Classes ({previewHistoryItem.classes?.length || 0})</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPrintSourceSchedule(previewHistoryItem);
+                          setPrintFacultySelection("ALL_ACTIVE");
+                          setShowFacultyPrintModal(true);
+                        }}
+                        className="btn btn-primary"
+                        style={{
+                          fontSize: "0.8rem",
+                          fontWeight: "800",
+                          padding: "7px 12px",
+                          borderRadius: "8px",
+                          background: "linear-gradient(135deg, #7c3aed, #6d28d9)",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "5px",
+                          border: "none",
+                          color: "#fff",
+                          cursor: "pointer"
+                        }}
+                        title="Print Faculty / All Faculty timetable from this history version"
+                      >
+                        <span>👨‍🏫 Print Faculty / ALL</span>
+                      </button>
+
                       <button
                         onClick={() => handleRestoreVersion(previewHistoryItem._id)}
                         className="btn btn-primary"
                         style={{
                           fontSize: "0.85rem",
                           fontWeight: "800",
-                          padding: "7px 18px",
+                          padding: "7px 16px",
                           borderRadius: "8px",
                           background: "linear-gradient(135deg, #10b981, #059669)",
                           display: "inline-flex",
@@ -7536,7 +7760,7 @@ th, td {
                       </button>
 
                       <button 
-                        onClick={() => { setPreviewHistoryItem(null); setShowHistoryModal(false); }}
+                        onClick={() => { setPreviewHistoryItem(null); setShowHistoryModal(false); setPrintSourceSchedule(null); }}
                         className="btn btn-secondary"
                         style={{ padding: "6px", borderRadius: "8px", border: "none", cursor: "pointer" }}
                       >
@@ -8134,7 +8358,7 @@ th, td {
             inset: 0,
             background: "rgba(10, 15, 29, 0.88)",
             backdropFilter: "blur(8px)",
-            zIndex: 10000,
+            zIndex: 10020,
             overflowY: "auto",
             padding: "1.5rem 1rem",
             display: "flex",
@@ -8159,9 +8383,22 @@ th, td {
             boxShadow: "0 10px 25px rgba(0,0,0,0.4)"
           }}>
             <div>
-              <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: "700", color: "#ffffff", display: "flex", alignItems: "center", gap: "8px" }}>
+              <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: "700", color: "#ffffff", display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                 <span>🖨️</span>
                 <span>Official Class Timetable Print Preview</span>
+                {printSourceSchedule && (
+                  <span style={{
+                    fontSize: "0.7rem",
+                    padding: "2px 8px",
+                    borderRadius: "6px",
+                    background: "rgba(139, 92, 246, 0.25)",
+                    color: "#c4b5fd",
+                    border: "1px solid rgba(139, 92, 246, 0.45)",
+                    fontWeight: "800"
+                  }}>
+                    📜 History: {printSourceSchedule.label || "Saved Version"}
+                  </span>
+                )}
               </h3>
               <span style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
                 {printClassSelection === "ALL"
@@ -8180,8 +8417,8 @@ th, td {
                   onChange={e => setPrintClassSelection(e.target.value)}
                   style={{ minWidth: "200px", padding: "4px 8px", fontSize: "0.8rem", fontWeight: "800", background: "rgba(15, 23, 42, 0.95)", color: "#38bdf8", border: "1px solid #0284c7" }}
                 >
-                  <option value="ALL">🌟 ALL Classes (Select All - {timetableSchedule?.classes?.length || 0} Classes)</option>
-                  {timetableSchedule?.classes?.map(c => (
+                  <option value="ALL">🌟 ALL Classes (Select All - {effectivePrintSchedule?.classes?.length || 0} Classes)</option>
+                  {effectivePrintSchedule?.classes?.map(c => (
                     <option key={c.classKey} value={c.classKey}>
                       📄 {c.year} Year - Section {c.section}
                     </option>
@@ -8189,7 +8426,7 @@ th, td {
                 </select>
                 <button
                   type="button"
-                  onClick={() => setPrintClassSelection(printClassSelection === "ALL" ? (currentClassSchedule?.classKey || "CURRENT") : "ALL")}
+                  onClick={() => setPrintClassSelection(printClassSelection === "ALL" ? (printSourceSchedule ? (effectivePrintSchedule?.classes?.[0]?.classKey || "CURRENT") : (currentClassSchedule?.classKey || "CURRENT")) : "ALL")}
                   style={{
                     padding: "4px 10px",
                     borderRadius: "6px",
@@ -8352,7 +8589,7 @@ th, td {
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => setShowClassPrintModal(false)}
+                onClick={() => { setShowClassPrintModal(false); setPrintSourceSchedule(null); }}
                 style={{ fontSize: "0.8rem", padding: "0.5rem 0.9rem", display: "flex", alignItems: "center", gap: "5px" }}
               >
                 <X size={15} />
@@ -8442,21 +8679,7 @@ th, td {
             }}
           >
             {classesToPrint.map((cls, cIdx) => {
-              const clsAllocs = allocations.filter(a => {
-                const yrMatch = isSameYear(a.year, cls.year);
-                const secMatch = !a.section || a.section === "All" || a.section === cls.section;
-                return yrMatch && secMatch;
-              });
-
-              // Deduplicate subjects by subjectCode so each course code appears strictly once
-              const seenCodes = new Set();
-              const uniqueClsAllocs = clsAllocs.filter(a => {
-                const code = (a.subjectCode || a.code || "").trim().toUpperCase();
-                if (!code) return true;
-                if (seenCodes.has(code)) return false;
-                seenCodes.add(code);
-                return true;
-              });
+              const uniqueClsAllocs = getClassCourseListForPrint(cls);
 
               return (
                 <div 
@@ -8791,7 +9014,7 @@ th, td {
             inset: 0,
             background: "rgba(10, 15, 29, 0.88)",
             backdropFilter: "blur(8px)",
-            zIndex: 10000,
+            zIndex: 10020,
             overflowY: "auto",
             padding: "1.5rem 1rem",
             display: "flex",
@@ -8816,9 +9039,22 @@ th, td {
             boxShadow: "0 10px 25px rgba(0,0,0,0.4)"
           }}>
             <div>
-              <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: "700", color: "#ffffff", display: "flex", alignItems: "center", gap: "8px" }}>
+              <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: "700", color: "#ffffff", display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                 <span>🖨️</span>
                 <span>Official Faculty Timetable Print Preview</span>
+                {printSourceSchedule && (
+                  <span style={{
+                    fontSize: "0.7rem",
+                    padding: "2px 8px",
+                    borderRadius: "6px",
+                    background: "rgba(139, 92, 246, 0.25)",
+                    color: "#c4b5fd",
+                    border: "1px solid rgba(139, 92, 246, 0.45)",
+                    fontWeight: "800"
+                  }}>
+                    📜 History: {printSourceSchedule.label || "Saved Version"}
+                  </span>
+                )}
               </h3>
               <span style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
                 {printFacultySelection === "ALL_ACTIVE"
@@ -8839,11 +9075,11 @@ th, td {
                   onChange={e => setPrintFacultySelection(e.target.value)}
                   style={{ padding: "4px 8px", fontSize: "0.8rem", fontWeight: "700", minWidth: "175px" }}
                 >
-                  <option value="ALL_ACTIVE">🌟 All Active Faculty ({activeStaffList.length})</option>
+                  <option value="ALL_ACTIVE">🌟 All Active Faculty ({printActiveStaffList.length})</option>
                   <option value="ALL_STAFF">📋 All Registered Staff ({staffList.length})</option>
                   <optgroup label="Single Faculty Member">
                     {staffList.map(s => {
-                      const load = getLiveFacultyStats(s.name)?.totalHours;
+                      const load = getPrintFacultyTotalHours(s.name);
                       return (
                         <option key={s._id || s.name} value={s.name}>
                           {s.name} {load ? `(${load}h)` : "(0h)"}
@@ -8854,7 +9090,7 @@ th, td {
                 </select>
                 <button
                   type="button"
-                  onClick={() => setPrintFacultySelection(printFacultySelection === "ALL_ACTIVE" ? (selectedFacultyView || "CURRENT") : "ALL_ACTIVE")}
+                  onClick={() => setPrintFacultySelection(printFacultySelection === "ALL_ACTIVE" ? (printSourceSchedule ? (printActiveStaffList[0]?.name || "CURRENT") : (selectedFacultyView || "CURRENT")) : "ALL_ACTIVE")}
                   style={{
                     padding: "4px 10px",
                     borderRadius: "6px",
@@ -8995,7 +9231,7 @@ th, td {
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => setShowFacultyPrintModal(false)}
+                onClick={() => { setShowFacultyPrintModal(false); setPrintSourceSchedule(null); }}
                 style={{ fontSize: "0.8rem", padding: "0.5rem 0.9rem", display: "flex", alignItems: "center", gap: "5px" }}
               >
                 <X size={15} />
@@ -9085,36 +9321,7 @@ th, td {
             }}
           >
             {facultyListToPrint.map((facName, fIdx) => {
-              let facAllocs = allocations.filter(a => a.facultyNames && a.facultyNames.some(fn => isSameFacultyName(fn, facName)));
-              // Dynamic fallback: extract assigned subjects directly from live timetable grid if allocations empty
-              if (facAllocs.length === 0 && timetableSchedule?.classes) {
-                const extractedMap = {};
-                timetableSchedule.classes.forEach(cls => {
-                  DAYS.forEach(d => {
-                    (cls.days?.[d] || []).forEach(slot => {
-                      if (!slot || slot.type === "Free" || slot.subjectCode === "FREE") return;
-                      const facs = slot.facultyNames && slot.facultyNames.length > 0 ? slot.facultyNames : (slot.facultyName ? [slot.facultyName] : []);
-                      if (facs.some(fn => isSameFacultyName(fn, facName))) {
-                        const key = `${cls.classKey}_${slot.subjectCode}`;
-                        if (!extractedMap[key]) {
-                          extractedMap[key] = {
-                            year: cls.year,
-                            section: cls.section,
-                            subjectCode: slot.subjectCode,
-                            subjectName: slot.subjectName || slot.shortName,
-                            shortName: slot.shortName,
-                            type: slot.type || "Theory",
-                            hoursPerWeek: 0,
-                            facultyNames: [facName]
-                          };
-                        }
-                        extractedMap[key].hoursPerWeek++;
-                      }
-                    });
-                  });
-                });
-                facAllocs = Object.values(extractedMap);
-              }
+              const facAllocs = getFacultyAllocsForPrint(facName);
               const theoryList = facAllocs.filter(a => !(a.type || "").toLowerCase().includes("lab"));
               const labList = facAllocs.filter(a => (a.type || "").toLowerCase().includes("lab"));
               const rowCount = Math.max(theoryList.length, labList.length, 1);
@@ -9241,7 +9448,7 @@ th, td {
                       {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"].map((day, dIdx) => {
                         const shortDay = ["MON", "TUE", "WED", "THU", "FRI"][dIdx];
                         const getFacCell = (period) => {
-                          const slot = getFacultySlot(facName, day, period);
+                          const slot = getPrintFacultySlot(facName, day, period);
                           const isOccupied = slot && slot.occupied;
                           if (!isOccupied) return { text: "", occupied: false, formattedClass: "", subLabel: "" };
                           const formattedClass = slot.classKey ? slot.classKey.replace("-", " – ") : "";
