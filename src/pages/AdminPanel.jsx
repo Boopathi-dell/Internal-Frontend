@@ -10,7 +10,7 @@ import SubjectClearModal from "../components/SubjectClearModal";
 import { getSubjectLabel } from "../utils/subjectClearUtils";
 import { ADMIN_PANEL_TABS, RESULT_HUB_PAGES } from "../constants/navigationConfig";
 import { mergeCachedExamNames } from "../utils/examCatalog";
-import { safeGetSession, safeParseArray } from "../utils/safeStorage";
+import { safeGetSession, safeSetSession, safeRemoveSession, safeParseArray } from "../utils/safeStorage";
 
 export default function AdminPanel() {
   const role = safeGetSession("role");
@@ -163,6 +163,11 @@ export default function AdminPanel() {
   const [securityMessage, setSecurityMessage] = useState("");
   const [showSecurityCode, setShowSecurityCode] = useState(false);
   const [showSecurityAnswer, setShowSecurityAnswer] = useState(false);
+  const [adminProfilePhoto, setAdminProfilePhoto] = useState(() =>
+    safeGetSession("role") === "admin" ? (safeGetSession("adminProfilePhoto") || "") : ""
+  );
+  const [photoSaving, setPhotoSaving] = useState(false);
+  const [photoMessage, setPhotoMessage] = useState("");
 
   // Letter template states
   const [letterTemplate, setLetterTemplate] = useState({
@@ -2433,8 +2438,80 @@ export default function AdminPanel() {
         question: res.data.securityQuestion || "",
         answer: res.data.securityAnswer || ""
       });
+      if (isStrictAdmin) {
+        const photo = res.data.profilePhoto || "";
+        setAdminProfilePhoto(photo);
+        if (photo) safeSetSession("adminProfilePhoto", photo);
+        else safeRemoveSession("adminProfilePhoto");
+        window.dispatchEvent(new CustomEvent("admin-profile-photo-updated", { detail: photo }));
+      }
     } catch (err) {
       console.error("Failed to load security settings:", err);
+    }
+  };
+
+  const compressAdminAvatar = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Failed to read selected file"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Invalid image file"));
+      img.onload = () => {
+        const size = 220;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        resolve(canvas.toDataURL("image/jpeg", 0.86));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+
+  const handleAdminPhotoUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !isStrictAdmin) return;
+    setPhotoMessage("");
+    setPhotoSaving(true);
+    try {
+      const compressedDataUrl = await compressAdminAvatar(file);
+      const res = await API.post("/api/auth/admin/profile-photo", { profilePhoto: compressedDataUrl }, {
+        headers: { Authorization: `Bearer ${sessionStorage.getItem("token")}` }
+      });
+      const saved = res.data?.profilePhoto || "";
+      setAdminProfilePhoto(saved);
+      safeSetSession("adminProfilePhoto", saved);
+      window.dispatchEvent(new CustomEvent("admin-profile-photo-updated", { detail: saved }));
+      setPhotoMessage("Profile photo updated! Visible next to Logged in as Administrator.");
+    } catch (err) {
+      setPhotoMessage(err.response?.data?.error || err.message || "Failed to upload profile photo.");
+    } finally {
+      setPhotoSaving(false);
+    }
+  };
+
+  const handleRemoveAdminPhoto = async () => {
+    if (!isStrictAdmin) return;
+    setPhotoMessage("");
+    setPhotoSaving(true);
+    try {
+      await API.post("/api/auth/admin/profile-photo", { profilePhoto: "" }, {
+        headers: { Authorization: `Bearer ${sessionStorage.getItem("token")}` }
+      });
+      setAdminProfilePhoto("");
+      safeRemoveSession("adminProfilePhoto");
+      window.dispatchEvent(new CustomEvent("admin-profile-photo-updated", { detail: "" }));
+      setPhotoMessage("Profile photo removed.");
+    } catch (err) {
+      setPhotoMessage(err.response?.data?.error || "Failed to remove profile photo.");
+    } finally {
+      setPhotoSaving(false);
     }
   };
 
@@ -6164,6 +6241,99 @@ export default function AdminPanel() {
       {/* SECURITY SETTINGS TAB */}
       {activeTab === "security" && (
         <div className="glass-card" style={{ padding: "2rem", maxWidth: "600px", margin: "0 auto" }}>
+          {isStrictAdmin && (
+            <div style={{
+              marginBottom: "2rem",
+              padding: "1.25rem",
+              borderRadius: "14px",
+              background: "var(--bg-main)",
+              border: "1px solid var(--border-color)"
+            }}>
+              <h3 style={{ fontSize: "1.1rem", fontWeight: "700", color: "var(--text-main)", marginBottom: "0.35rem" }}>
+                📷 Administrator Profile Photo
+              </h3>
+              <p style={{ color: "var(--text-muted)", fontSize: "0.84rem", marginBottom: "1rem", lineHeight: 1.5 }}>
+                Upload your photo to display next to <strong>Logged in as Administrator</strong> in the sidebar (shown strictly for Full Admin login only).
+              </p>
+
+              <div style={{ display: "flex", alignItems: "center", gap: "1.25rem", flexWrap: "wrap" }}>
+                <div style={{
+                  width: "74px",
+                  height: "74px",
+                  borderRadius: "50%",
+                  border: "2px solid var(--primary)",
+                  background: "var(--primary-light)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  overflow: "hidden",
+                  flexShrink: 0
+                }}>
+                  {adminProfilePhoto ? (
+                    <img
+                      src={adminProfilePhoto}
+                      alt="Admin Avatar"
+                      style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                    />
+                  ) : (
+                    <span style={{ fontSize: "1.5rem", fontWeight: "800", color: "var(--primary)" }}>A</span>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap", alignItems: "center" }}>
+                  <label
+                    className="btn btn-primary"
+                    style={{
+                      padding: "0.55rem 1.1rem",
+                      fontSize: "0.82rem",
+                      cursor: photoSaving ? "not-allowed" : "pointer",
+                      opacity: photoSaving ? 0.7 : 1
+                    }}
+                  >
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={photoSaving}
+                      onChange={handleAdminPhotoUpload}
+                      style={{ display: "none" }}
+                    />
+                    {photoSaving ? "Saving..." : (adminProfilePhoto ? "Change Photo" : "Upload Photo")}
+                  </label>
+
+                  {adminProfilePhoto && (
+                    <button
+                      type="button"
+                      disabled={photoSaving}
+                      onClick={handleRemoveAdminPhoto}
+                      className="btn btn-secondary"
+                      style={{ padding: "0.55rem 1rem", fontSize: "0.82rem", color: "#dc2626", borderColor: "rgba(239,68,68,0.3)" }}
+                    >
+                      Remove Photo
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {photoMessage && (
+                <div style={{
+                  marginTop: "0.85rem",
+                  padding: "0.65rem 0.9rem",
+                  borderRadius: "8px",
+                  fontSize: "0.82rem",
+                  fontWeight: "600",
+                  background: photoMessage.includes("Failed") || photoMessage.includes("Invalid") || photoMessage.includes("large")
+                    ? "rgba(239, 68, 68, 0.1)"
+                    : "rgba(16, 185, 129, 0.12)",
+                  color: photoMessage.includes("Failed") || photoMessage.includes("Invalid") || photoMessage.includes("large")
+                    ? "#dc2626"
+                    : "#047857"
+                }}>
+                  {photoMessage}
+                </div>
+              )}
+            </div>
+          )}
+
           <h2 style={{ fontSize: "1.5rem", fontWeight: "bold", color: "var(--text-main)", marginBottom: "1.5rem" }}>Security Settings</h2>
           <p style={{ color: "var(--text-muted)", marginBottom: "2rem", lineHeight: "1.6" }}>
             Set a custom security code for your admin account. You will need to enter this code during login. If you forget it, you can recover access by answering the security question below.

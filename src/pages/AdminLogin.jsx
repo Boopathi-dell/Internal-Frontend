@@ -1,7 +1,7 @@
 import { useState } from "react";
 import API from "../api";
 import { Eye, EyeOff, ShieldAlert, KeyRound } from "lucide-react";
-import { safeSetSession } from "../utils/safeStorage";
+import { safeSetSession, safeRemoveSession } from "../utils/safeStorage";
 
 export default function AdminLogin({ onLogin }) {
   const [email, setEmail] = useState("");
@@ -69,6 +69,11 @@ export default function AdminLogin({ onLogin }) {
     const role = data?.role === "printAdmin" ? "printAdmin" : "admin";
     safeSetSession("token", data?.token || "");
     safeSetSession("role", role);
+    if (role === "admin" && data?.profilePhoto) {
+      safeSetSession("adminProfilePhoto", data.profilePhoto);
+    } else {
+      safeRemoveSession("adminProfilePhoto");
+    }
     onLogin(role);
   };
 

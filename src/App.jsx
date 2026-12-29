@@ -26,6 +26,7 @@ import ErrorBoundary from "./ErrorBoundary";
 import { RESULT_HUB_PAGES } from "./constants/navigationConfig";
 import {
   safeGetSession,
+  safeSetSession,
   safeRemoveSession,
   safeParseArray,
   requestNotificationPermissionSafe,
@@ -68,6 +69,9 @@ function App() {
   const [authState, setAuthState] = useState("loading"); // loading, adminLogin, userLogin, studentLogin, register, admin, user, student
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [adminProfilePhoto, setAdminProfilePhoto] = useState(() =>
+    safeGetSession("role") === "admin" ? (safeGetSession("adminProfilePhoto") || "") : ""
+  );
 
   useEffect(() => {
     // If authState is loading, we just check session storage and set initial state
@@ -90,7 +94,31 @@ function App() {
 
     // Now start polling based on the current authState
     if (authState === "admin" || authState === "printAdmin") {
-      if (authState === "admin") fetchPendingCount();
+      if (authState === "admin") {
+        fetchPendingCount();
+        API.get("/api/auth/admin/profile-photo", {
+          headers: { Authorization: `Bearer ${safeGetSession("token")}` }
+        })
+          .then(res => {
+            const photo = res.data?.profilePhoto || "";
+            setAdminProfilePhoto(photo);
+            if (photo) safeSetSession("adminProfilePhoto", photo);
+            else safeRemoveSession("adminProfilePhoto");
+          })
+          .catch(() => {});
+      } else {
+        setAdminProfilePhoto("");
+        safeRemoveSession("adminProfilePhoto");
+      }
+
+      const handlePhotoUpdated = (e) => {
+        if (authState !== "admin") return;
+        const photo = e?.detail || "";
+        setAdminProfilePhoto(photo);
+        if (photo) safeSetSession("adminProfilePhoto", photo);
+        else safeRemoveSession("adminProfilePhoto");
+      };
+      window.addEventListener("admin-profile-photo-updated", handlePhotoUpdated);
 
       const verifySession = async () => {
         try {
@@ -134,6 +162,7 @@ function App() {
         if (pendingInterval) clearInterval(pendingInterval);
         clearInterval(sessionInterval);
         clearTimeout(inactivityTimer);
+        window.removeEventListener("admin-profile-photo-updated", handlePhotoUpdated);
         window.removeEventListener('mousemove', resetInactivityTimer);
         window.removeEventListener('keydown', resetInactivityTimer);
         window.removeEventListener('click', resetInactivityTimer);
@@ -288,6 +317,8 @@ function App() {
     safeRemoveSession("userId");
     safeRemoveSession("adminTabs");
     safeRemoveSession("dashboardTabs");
+    safeRemoveSession("adminProfilePhoto");
+    setAdminProfilePhoto("");
     setAuthState("userLogin");
     navigate("/");
   };
@@ -436,14 +467,34 @@ function App() {
 
         <div style={{ padding: "0 1rem", marginBottom: "1.25rem" }}>
           <div style={{
-            padding: "0.9rem 1rem",
+            padding: "0.85rem 1rem",
             borderRadius: "1rem",
             background: "rgba(99,102,241,0.08)",
             border: "1px solid rgba(99,102,241,0.15)",
-            backdropFilter: "blur(4px)"
+            backdropFilter: "blur(4px)",
+            display: "flex",
+            alignItems: "center",
+            gap: "12px"
           }}>
-            <div style={{ fontSize: "0.75rem", color: "var(--text-muted)", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "0.25rem" }}>Logged in as</div>
-            <div style={{ color: "var(--primary)", fontWeight: "700", fontSize: "0.95rem", overflowWrap: "anywhere", lineHeight: 1.35 }}>{isAdmin ? "Administrator" : (isPrintAdmin ? "Print Admin" : (isStudent ? (safeGetSession("userName") || "Student") : (safeGetSession("userName") || "Faculty")))}</div>
+            {isAdmin && adminProfilePhoto && (
+              <img
+                src={adminProfilePhoto}
+                alt="Administrator"
+                style={{
+                  width: "44px",
+                  height: "44px",
+                  borderRadius: "50%",
+                  objectFit: "cover",
+                  border: "2px solid var(--primary)",
+                  boxShadow: "0 2px 8px rgba(79, 70, 229, 0.25)",
+                  flexShrink: 0
+                }}
+              />
+            )}
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: "0.75rem", color: "var(--text-muted)", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "0.2rem" }}>Logged in as</div>
+              <div style={{ color: "var(--primary)", fontWeight: "700", fontSize: "0.95rem", overflowWrap: "anywhere", lineHeight: 1.3 }}>{isAdmin ? "Administrator" : (isPrintAdmin ? "Print Admin" : (isStudent ? (safeGetSession("userName") || "Student") : (safeGetSession("userName") || "Faculty")))}</div>
+            </div>
           </div>
         </div>
 
