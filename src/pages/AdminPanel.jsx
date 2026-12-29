@@ -7,6 +7,7 @@ import AttendanceReportsContainer from "../components/AttendanceReportsContainer
 import InternalMarkTemplateSetup from "../components/InternalMarkTemplateSetup";
 import TimetableManager from "../components/TimetableManager";
 import SubjectClearModal from "../components/SubjectClearModal";
+import ProfilePhotoModal from "../components/ProfilePhotoModal";
 import { getSubjectLabel } from "../utils/subjectClearUtils";
 import { ADMIN_PANEL_TABS, RESULT_HUB_PAGES } from "../constants/navigationConfig";
 import { mergeCachedExamNames } from "../utils/examCatalog";
@@ -169,6 +170,7 @@ export default function AdminPanel() {
   const [photoSaving, setPhotoSaving] = useState(false);
   const [photoMessage, setPhotoMessage] = useState("");
   const [uploadingUserPhotoId, setUploadingUserPhotoId] = useState(null);
+  const [photoPreviewModal, setPhotoPreviewModal] = useState(null);
 
   // Letter template states
   const [letterTemplate, setLetterTemplate] = useState({
@@ -2458,7 +2460,7 @@ export default function AdminPanel() {
       const img = new Image();
       img.onerror = () => reject(new Error("Invalid image file"));
       img.onload = () => {
-        const size = 220;
+        const size = 360;
         const canvas = document.createElement("canvas");
         canvas.width = size;
         canvas.height = size;
@@ -2467,7 +2469,7 @@ export default function AdminPanel() {
         const sx = (img.width - minSide) / 2;
         const sy = (img.height - minSide) / 2;
         ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-        resolve(canvas.toDataURL("image/jpeg", 0.86));
+        resolve(canvas.toDataURL("image/jpeg", 0.88));
       };
       img.src = reader.result;
     };
@@ -5124,7 +5126,13 @@ export default function AdminPanel() {
                                         <img
                                           src={u.profilePhoto}
                                           alt={u.name}
-                                          style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                                          onClick={() => setPhotoPreviewModal({
+                                            src: u.profilePhoto,
+                                            title: u.name,
+                                            subtitle: `${u.designation || "Faculty"} • ${u.department || ""}`.trim()
+                                          })}
+                                          title="Click to view photo"
+                                          style={{ width: "100%", height: "100%", objectFit: "cover", cursor: "pointer" }}
                                         />
                                       ) : (
                                         <span style={{ fontSize: "0.85rem", fontWeight: "800", color: "var(--primary)" }}>
@@ -6382,7 +6390,13 @@ export default function AdminPanel() {
                     <img
                       src={adminProfilePhoto}
                       alt="Admin Avatar"
-                      style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                      onClick={() => setPhotoPreviewModal({
+                        src: adminProfilePhoto,
+                        title: "Administrator",
+                        subtitle: "Full System Administrator"
+                      })}
+                      title="Click to view photo"
+                      style={{ width: "100%", height: "100%", objectFit: "cover", cursor: "pointer" }}
                     />
                   ) : (
                     <span style={{ fontSize: "1.5rem", fontWeight: "800", color: "var(--primary)" }}>A</span>
@@ -8037,6 +8051,7 @@ export default function AdminPanel() {
       )}
 
     </div>
+    <ProfilePhotoModal photo={photoPreviewModal} onClose={() => setPhotoPreviewModal(null)} />
     </>
   );
 }

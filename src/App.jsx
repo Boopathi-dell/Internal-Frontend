@@ -23,6 +23,7 @@ import API from "./api";
 import { LayoutDashboard, Settings, FileEdit, BarChart, Trophy, LogOut, MessageSquareWarning, Menu, X, Bell, Calendar } from "lucide-react";
 import './App.css';
 import ErrorBoundary from "./ErrorBoundary";
+import ProfilePhotoModal from "./components/ProfilePhotoModal";
 import { RESULT_HUB_PAGES } from "./constants/navigationConfig";
 import {
   safeGetSession,
@@ -75,6 +76,7 @@ function App() {
   const [userProfilePhoto, setUserProfilePhoto] = useState(() =>
     safeGetSession("role") === "user" ? (safeGetSession("userProfilePhoto") || "") : ""
   );
+  const [photoPreview, setPhotoPreview] = useState(null);
 
   useEffect(() => {
     // If authState is loading, we just check session storage and set initial state
@@ -496,6 +498,12 @@ function App() {
               <img
                 src={isAdmin ? adminProfilePhoto : userProfilePhoto}
                 alt={isAdmin ? "Administrator" : (safeGetSession("userName") || "Faculty")}
+                onClick={() => setPhotoPreview({
+                  src: isAdmin ? adminProfilePhoto : userProfilePhoto,
+                  title: isAdmin ? "Administrator" : (safeGetSession("userName") || "Faculty"),
+                  subtitle: isAdmin ? "Full System Administrator" : "Faculty Account"
+                })}
+                title="Click to view photo"
                 style={{
                   width: "44px",
                   height: "44px",
@@ -503,7 +511,8 @@ function App() {
                   objectFit: "cover",
                   border: "2px solid var(--primary)",
                   boxShadow: "0 2px 8px rgba(79, 70, 229, 0.25)",
-                  flexShrink: 0
+                  flexShrink: 0,
+                  cursor: "pointer"
                 }}
               />
             )}
@@ -591,6 +600,7 @@ function App() {
           ✨ DEVELOPED BY P.BOOPATHI - CSE
         </div>
       )}
+      <ProfilePhotoModal photo={photoPreview} onClose={() => setPhotoPreview(null)} />
     </div>
   );
 }
