@@ -434,16 +434,16 @@ function App() {
           </button>
         </div>
 
-        <div style={{ padding: "0 1.5rem", marginBottom: "1.5rem" }}>
+        <div style={{ padding: "0 1rem", marginBottom: "1.25rem" }}>
           <div style={{
-            padding: "1rem",
+            padding: "0.9rem 1rem",
             borderRadius: "1rem",
             background: "rgba(99,102,241,0.08)",
             border: "1px solid rgba(99,102,241,0.15)",
             backdropFilter: "blur(4px)"
           }}>
             <div style={{ fontSize: "0.75rem", color: "var(--text-muted)", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "0.25rem" }}>Logged in as</div>
-            <div style={{ color: "var(--primary)", fontWeight: "700", fontSize: "0.95rem" }}>{isAdmin ? "Administrator" : (isPrintAdmin ? "Print Admin" : (isStudent ? (safeGetSession("userName") || "Student") : (safeGetSession("userName") || "Faculty")))}</div>
+            <div style={{ color: "var(--primary)", fontWeight: "700", fontSize: "0.95rem", overflowWrap: "anywhere", lineHeight: 1.35 }}>{isAdmin ? "Administrator" : (isPrintAdmin ? "Print Admin" : (isStudent ? (safeGetSession("userName") || "Student") : (safeGetSession("userName") || "Faculty")))}</div>
           </div>
         </div>
 
@@ -451,7 +451,7 @@ function App() {
           {navItems.map((item) => (
             <li key={item.path} className={location.pathname === item.path ? "active" : ""}>
               <Link to={item.path} onClick={() => setSidebarOpen(false)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
                   {item.icon}
                   <span>{item.name}</span>
                 </div>
@@ -463,7 +463,8 @@ function App() {
                     fontWeight: "bold",
                     padding: "2px 6px",
                     borderRadius: "10px",
-                    marginLeft: "auto"
+                    marginLeft: "8px",
+                    flexShrink: 0
                   }} className="badge-blink">
                     {item.badge}
                   </span>
@@ -473,7 +474,7 @@ function App() {
           ))}
         </ul>
 
-        <div style={{ padding: "1.5rem", borderTop: "1px solid var(--border-color)", marginTop: "auto" }}>
+        <div style={{ padding: "1.25rem", borderTop: "1px solid var(--border-color)", marginTop: "auto" }}>
           <a href="#" className="nav-link" onClick={(e) => { e.preventDefault(); setSidebarOpen(false); handleLogout(); }} style={{
             display: "flex",
             alignItems: "center",
