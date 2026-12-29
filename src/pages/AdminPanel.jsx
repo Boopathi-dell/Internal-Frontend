@@ -31,10 +31,29 @@ export default function AdminPanel() {
   const [editingTabsUserId, setEditingTabsUserId] = useState(null);
   const [selectedAdminTabs, setSelectedAdminTabs] = useState([]);
   const [selectedDashboardTabs, setSelectedDashboardTabs] = useState([]);
+  const [userAccessSubView, setUserAccessSubView] = useState("faculty");
+  const [userSearchQuery, setUserSearchQuery] = useState("");
+  const [filterModuleKey, setFilterModuleKey] = useState("ALL");
+  const [activeInspectModuleKey, setActiveInspectModuleKey] = useState(() => `admin:${ADMIN_PANEL_TABS[0]?.id || "classes"}`);
+  const [moduleSearchQuery, setModuleSearchQuery] = useState("");
+  const [moduleUpdatingUserId, setModuleUpdatingUserId] = useState(null);
 
   const AVAILABLE_ADMIN_TABS = ADMIN_PANEL_TABS;
 
   const AVAILABLE_DASHBOARD_PAGES = RESULT_HUB_PAGES;
+
+  const ALL_MODULE_OPTIONS = [
+    ...AVAILABLE_ADMIN_TABS.map(t => ({ key: `admin:${t.id}`, id: t.id, category: "admin", label: t.label })),
+    ...AVAILABLE_DASHBOARD_PAGES.map(p => ({ key: `dash:${p.id}`, id: p.id, category: "dash", label: p.label }))
+  ];
+
+  const userHasModule = (u, modKey) => {
+    if (!u || !modKey || modKey === "ALL") return true;
+    const [cat, id] = modKey.split(":");
+    if (cat === "admin") return Array.isArray(u.adminTabs) && u.adminTabs.includes(id);
+    if (cat === "dash") return Array.isArray(u.dashboardTabs) && u.dashboardTabs.includes(id);
+    return false;
+  };
 
   const [classes, setClasses] = useState([]);
   const [rosters, setRosters] = useState([]);
@@ -2364,6 +2383,25 @@ export default function AdminPanel() {
     } catch { alert("Failed to update user"); }
   };
 
+  const handleToggleSingleModule = async (u, modKey) => {
+    if (!u || !modKey || modKey === "ALL") return;
+    const [cat, id] = modKey.split(":");
+    const curAdmin = Array.isArray(u.adminTabs) ? u.adminTabs : [];
+    const curDash = Array.isArray(u.dashboardTabs) ? u.dashboardTabs : [];
+    const nextAdmin = cat === "admin"
+      ? (curAdmin.includes(id) ? curAdmin.filter(t => t !== id) : [...curAdmin, id])
+      : curAdmin;
+    const nextDash = cat === "dash"
+      ? (curDash.includes(id) ? curDash.filter(d => d !== id) : [...curDash, id])
+      : curDash;
+    setModuleUpdatingUserId(u._id);
+    try {
+      await handleApproveUser(u._id, u.approved, nextAdmin, nextDash);
+    } finally {
+      setModuleUpdatingUserId(null);
+    }
+  };
+
   const handleDeleteUser = async (userId) => {
     if (!window.confirm("Delete this user?")) return;
     try {
@@ -2842,6 +2880,17 @@ export default function AdminPanel() {
         display: grid;
         grid-template-columns: 1fr 1fr 1fr;
         gap: 1rem;
+      }
+      .module-access-layout {
+        display: grid;
+        grid-template-columns: 310px minmax(0, 1fr);
+        gap: 1.5rem;
+        align-items: start;
+      }
+      @media (max-width: 960px) {
+        .module-access-layout {
+          grid-template-columns: 1fr;
+        }
       }
       
       @media (max-width: 768px) {
@@ -4751,100 +4800,584 @@ export default function AdminPanel() {
             </label>
           </div>
 
-          <h4 style={{ marginBottom: "1rem", color: "var(--text-main)" }}>👨‍🏫 Faculty Approvals</h4>
-          <div className="table-container">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th>Identity</th>
-                  <th>Communication</th>
-                  <th>Security (Password)</th>
-                  <th>Department / Focus</th>
-                  <th>Designation</th>
-                  <th>Current Status</th>
-                  <th>Operational Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.length === 0 && <tr><td colSpan="8" style={{ textAlign: "center", padding: "2rem" }}>Integrity Check: No faculty registrations found.</td></tr>}
-                {users.map(u => (
-                  <tr key={u._id}>
-                    <td style={{ fontWeight: "600" }}>{u.name}</td>
-                    <td>{u.email}</td>
-                    <td><span style={{ fontFamily: "monospace", background: "rgba(0,0,0,0.05)", padding: "2px 6px", borderRadius: "4px" }}>{u.plainPassword || "Not available"}</span></td>
-                    <td><span className="status-badge" style={{ background: "rgba(99,102,241,0.1)", color: "var(--primary)" }}>{u.department}</span></td>
-                    <td>{u.designation}</td>
-                    <td>
-                      <span className={`status-badge ${u.approved ? 'success' : 'danger'}`}>
-                        {u.approved ? "Verified" : "Pending Approval"}
-                      </span>
-                    </td>
-                    <td style={{ display: "flex", gap: "0.5rem", flexDirection: "column" }}>
-                      <div style={{ display: "flex", gap: "0.5rem" }}>
-                        {!u.approved ? (
-                          <button onClick={() => handleApproveUser(u._id, true)} className="btn btn-primary" style={{ padding: "0.4rem 0.8rem", fontSize: "0.75rem" }}>Grant Access</button>
-                        ) : (
-                          <button onClick={() => handleApproveUser(u._id, false)} className="btn btn-secondary" style={{ padding: "0.4rem 0.8rem", fontSize: "0.75rem" }}>Restrict Access</button>
-                        )}
-                        <button onClick={() => { setEditingTabsUserId(u._id); setSelectedAdminTabs(u.adminTabs || []); setSelectedDashboardTabs(u.dashboardTabs || []); }} className="btn btn-secondary" style={{ padding: "0.4rem 0.8rem", fontSize: "0.75rem" }}>⚙️ Modules</button>
-                        <button onClick={() => handleDeleteUser(u._id)} className="btn btn-danger btn-icon" style={{ padding: "0.4rem", width: "auto", height: "auto" }}>🗑</button>
-                      </div>
+          {(() => {
+            const q = userSearchQuery.trim().toLowerCase();
+            const matchesSearch = (u) => {
+              if (!q) return true;
+              return (
+                (u.name || "").toLowerCase().includes(q) ||
+                (u.email || "").toLowerCase().includes(q) ||
+                (u.department || "").toLowerCase().includes(q) ||
+                (u.designation || "").toLowerCase().includes(q)
+              );
+            };
+            const selectedFilterModule = ALL_MODULE_OPTIONS.find(m => m.key === filterModuleKey);
+            const filteredUsers = users.filter(u => matchesSearch(u) && userHasModule(u, filterModuleKey));
 
-                      {editingTabsUserId === u._id && (
-                        <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", padding: "1.2rem", borderRadius: "10px", marginTop: "0.5rem", position: "absolute", right: "2rem", zIndex: 10, minWidth: "350px", boxShadow: "0 10px 25px rgba(0,0,0,0.15)" }}>
-                          
-                          {/* Section 1: Admin Panel Tabs */}
-                          <div style={{ marginBottom: "0.75rem", fontWeight: "bold", fontSize: "0.9rem", color: "#333", borderBottom: "1px solid #e2e8f0", paddingBottom: "0.5rem" }}>
-                            🔧 Admin Panel Modules
-                          </div>
-                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem", marginBottom: "1.5rem" }}>
-                            {AVAILABLE_ADMIN_TABS.map(tab => (
-                              <label key={tab.id} style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.8rem", cursor: "pointer", color: "#000" }}>
-                                <input 
-                                  type="checkbox" 
-                                  checked={selectedAdminTabs.includes(tab.id)}
-                                  onChange={(e) => {
-                                    if (e.target.checked) setSelectedAdminTabs([...selectedAdminTabs, tab.id]);
-                                    else setSelectedAdminTabs(selectedAdminTabs.filter(id => id !== tab.id));
-                                  }}
-                                />
-                                {tab.label}
-                              </label>
-                            ))}
-                          </div>
+            const activeMod = ALL_MODULE_OPTIONS.find(m => m.key === activeInspectModuleKey) || ALL_MODULE_OPTIONS[0];
+            const modQ = moduleSearchQuery.trim().toLowerCase();
+            const matchingAdminMods = AVAILABLE_ADMIN_TABS.filter(t => !modQ || t.label.toLowerCase().includes(modQ));
+            const matchingDashMods = AVAILABLE_DASHBOARD_PAGES.filter(p => !modQ || p.label.toLowerCase().includes(modQ));
 
-                          {/* Section 2: Dashboard Pages */}
-                          <div style={{ marginBottom: "0.75rem", fontWeight: "bold", fontSize: "0.9rem", color: "#333", borderBottom: "1px solid #e2e8f0", paddingBottom: "0.5rem" }}>
-                            📊 Result Hub Pages
-                          </div>
-                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem", marginBottom: "1.5rem" }}>
-                            {AVAILABLE_DASHBOARD_PAGES.map(page => (
-                              <label key={page.id} style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.8rem", cursor: "pointer", color: "#000" }}>
-                                <input 
-                                  type="checkbox" 
-                                  checked={selectedDashboardTabs.includes(page.id)}
-                                  onChange={(e) => {
-                                    if (e.target.checked) setSelectedDashboardTabs([...selectedDashboardTabs, page.id]);
-                                    else setSelectedDashboardTabs(selectedDashboardTabs.filter(id => id !== page.id));
-                                  }}
-                                />
-                                {page.label}
-                              </label>
-                            ))}
-                          </div>
+            const grantedUsers = activeMod ? users.filter(u => userHasModule(u, activeMod.key) && matchesSearch(u)) : [];
+            const otherUsers = activeMod
+              ? users
+                  .filter(u => !userHasModule(u, activeMod.key) && matchesSearch(u))
+                  .sort((a, b) => Number(Boolean(b.approved)) - Number(Boolean(a.approved)))
+              : [];
 
-                          <div style={{ display: "flex", gap: "0.5rem", justifyContent: "flex-end" }}>
-                            <button onClick={() => setEditingTabsUserId(null)} className="btn btn-secondary" style={{ padding: "0.4rem 0.8rem", fontSize: "0.8rem", color: "#333", background: "#f1f5f9", border: "1px solid #cbd5e1" }}>Cancel</button>
-                            <button onClick={() => handleApproveUser(u._id, u.approved, selectedAdminTabs, selectedDashboardTabs)} className="btn btn-primary" style={{ padding: "0.4rem 0.8rem", fontSize: "0.8rem", background: "#3b82f6", color: "#fff", border: "none" }}>Save</button>
-                          </div>
+            return (
+              <>
+                {/* Sub-View Switcher: By Faculty vs By Module */}
+                <div style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "1rem",
+                  marginBottom: "1.5rem",
+                  paddingBottom: "1rem",
+                  borderBottom: "1px solid var(--border-color)"
+                }}>
+                  <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className={`btn ${userAccessSubView === "faculty" ? "btn-primary" : "btn-secondary"}`}
+                      onClick={() => setUserAccessSubView("faculty")}
+                      style={{ padding: "0.55rem 1.15rem", fontSize: "0.85rem" }}
+                    >
+                      👥 By Faculty ({users.length})
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${userAccessSubView === "module" ? "btn-primary" : "btn-secondary"}`}
+                      onClick={() => setUserAccessSubView("module")}
+                      style={{ padding: "0.55rem 1.15rem", fontSize: "0.85rem" }}
+                    >
+                      🧩 By Module (Who Has Access?)
+                    </button>
+                  </div>
+
+                  {/* Shared Faculty Search */}
+                  <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap" }}>
+                    <input
+                      type="text"
+                      className="text-input"
+                      placeholder="🔍 Search faculty name, email, dept..."
+                      value={userSearchQuery}
+                      onChange={e => setUserSearchQuery(e.target.value)}
+                      style={{ width: "260px", padding: "0.5rem 0.9rem", fontSize: "0.85rem" }}
+                    />
+                    {userAccessSubView === "faculty" && (
+                      <select
+                        className="select-input"
+                        value={filterModuleKey}
+                        onChange={e => setFilterModuleKey(e.target.value)}
+                        style={{ width: "250px", padding: "0.5rem 0.9rem", fontSize: "0.85rem" }}
+                      >
+                        <option value="ALL">🧩 Filter by Module: All ({users.length})</option>
+                        <optgroup label="🔧 Admin Panel Modules">
+                          {AVAILABLE_ADMIN_TABS.map(tab => {
+                            const count = users.filter(u => userHasModule(u, `admin:${tab.id}`)).length;
+                            return (
+                              <option key={`admin:${tab.id}`} value={`admin:${tab.id}`}>
+                                🔧 {tab.label} ({count})
+                              </option>
+                            );
+                          })}
+                        </optgroup>
+                        <optgroup label="📊 Result Hub Pages">
+                          {AVAILABLE_DASHBOARD_PAGES.map(page => {
+                            const count = users.filter(u => userHasModule(u, `dash:${page.id}`)).length;
+                            return (
+                              <option key={`dash:${page.id}`} value={`dash:${page.id}`}>
+                                📊 {page.label} ({count})
+                              </option>
+                            );
+                          })}
+                        </optgroup>
+                      </select>
+                    )}
+                    {(userSearchQuery || (userAccessSubView === "faculty" && filterModuleKey !== "ALL")) && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => { setUserSearchQuery(""); setFilterModuleKey("ALL"); }}
+                        style={{ padding: "0.45rem 0.85rem", fontSize: "0.8rem" }}
+                      >
+                        ✕ Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {userAccessSubView === "faculty" ? (
+                  <>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem", marginBottom: "1rem" }}>
+                      <h4 style={{ margin: 0, color: "var(--text-main)" }}>👨‍🏫 Faculty Approvals & Assigned Modules</h4>
+                      {selectedFilterModule && (
+                        <div style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "0.75rem",
+                          padding: "0.45rem 0.9rem",
+                          borderRadius: "10px",
+                          background: "var(--primary-light)",
+                          border: "1px solid rgba(79, 70, 229, 0.25)",
+                          fontSize: "0.82rem",
+                          fontWeight: "600",
+                          color: "var(--primary)"
+                        }}>
+                          <span>
+                            ✅ {filteredUsers.length} Faculty have access to "{selectedFilterModule.label}"
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            onClick={() => {
+                              setActiveInspectModuleKey(selectedFilterModule.key);
+                              setUserAccessSubView("module");
+                            }}
+                            style={{ padding: "0.25rem 0.7rem", fontSize: "0.75rem" }}
+                          >
+                            🧩 Manage Who Has This
+                          </button>
                         </div>
                       )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    </div>
+
+                    <div className="table-container">
+                      <table className="admin-table">
+                        <thead>
+                          <tr>
+                            <th>Identity</th>
+                            <th>Communication</th>
+                            <th>Security (Password)</th>
+                            <th>Department / Focus</th>
+                            <th>Designation</th>
+                            <th>Current Status</th>
+                            <th>Assigned Modules</th>
+                            <th>Operational Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredUsers.length === 0 && (
+                            <tr>
+                              <td colSpan="8" style={{ textAlign: "center", padding: "2rem", color: "var(--text-muted)" }}>
+                                {selectedFilterModule
+                                  ? `No faculty members currently have access to "${selectedFilterModule.label}". Click "Manage Who Has This" above to assign staff.`
+                                  : "Integrity Check: No matching faculty registrations found."}
+                              </td>
+                            </tr>
+                          )}
+                          {filteredUsers.map(u => {
+                            const adminBadges = (u.adminTabs || []).map(id => {
+                              const found = AVAILABLE_ADMIN_TABS.find(t => t.id === id);
+                              return found ? { key: `admin:${id}`, label: found.label, type: "admin" } : null;
+                            }).filter(Boolean);
+                            const dashBadges = (u.dashboardTabs || []).map(id => {
+                              const found = AVAILABLE_DASHBOARD_PAGES.find(p => p.id === id);
+                              return found ? { key: `dash:${id}`, label: found.label, type: "dash" } : null;
+                            }).filter(Boolean);
+                            const allBadges = [...adminBadges, ...dashBadges];
+                            const visibleBadges = allBadges.slice(0, 4);
+                            const extraCount = allBadges.length - visibleBadges.length;
+
+                            return (
+                              <tr key={u._id}>
+                                <td style={{ fontWeight: "600" }}>{u.name}</td>
+                                <td>{u.email}</td>
+                                <td><span style={{ fontFamily: "monospace", background: "rgba(0,0,0,0.05)", padding: "2px 6px", borderRadius: "4px" }}>{u.plainPassword || "Not available"}</span></td>
+                                <td><span className="status-badge" style={{ background: "rgba(99,102,241,0.1)", color: "var(--primary)" }}>{u.department}</span></td>
+                                <td>{u.designation}</td>
+                                <td>
+                                  <span className={`status-badge ${u.approved ? 'success' : 'danger'}`}>
+                                    {u.approved ? "Verified" : "Pending Approval"}
+                                  </span>
+                                </td>
+                                <td style={{ maxWidth: "240px" }}>
+                                  {allBadges.length === 0 ? (
+                                    <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>Basic Access Only</span>
+                                  ) : (
+                                    <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+                                      {visibleBadges.map(b => (
+                                        <span
+                                          key={b.key}
+                                          onClick={() => {
+                                            setActiveInspectModuleKey(b.key);
+                                            setUserAccessSubView("module");
+                                          }}
+                                          title={`Click to view all staff with ${b.label}`}
+                                          style={{
+                                            fontSize: "0.7rem",
+                                            fontWeight: "600",
+                                            padding: "2px 7px",
+                                            borderRadius: "6px",
+                                            cursor: "pointer",
+                                            background: b.type === "admin" ? "rgba(79, 70, 229, 0.1)" : "rgba(14, 165, 233, 0.12)",
+                                            color: b.type === "admin" ? "var(--primary)" : "#0284c7",
+                                            border: b.type === "admin" ? "1px solid rgba(79, 70, 229, 0.2)" : "1px solid rgba(14, 165, 233, 0.25)",
+                                            whiteSpace: "nowrap"
+                                          }}
+                                        >
+                                          {b.type === "admin" ? "🔧" : "📊"} {b.label}
+                                        </span>
+                                      ))}
+                                      {extraCount > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => { setEditingTabsUserId(u._id); setSelectedAdminTabs(u.adminTabs || []); setSelectedDashboardTabs(u.dashboardTabs || []); }}
+                                          style={{
+                                            fontSize: "0.7rem",
+                                            fontWeight: "700",
+                                            padding: "2px 7px",
+                                            borderRadius: "6px",
+                                            cursor: "pointer",
+                                            background: "var(--bg-main)",
+                                            color: "var(--text-muted)",
+                                            border: "1px solid var(--border-color)"
+                                          }}
+                                        >
+                                          +{extraCount} more
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </td>
+                                <td style={{ display: "flex", gap: "0.5rem", flexDirection: "column" }}>
+                                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                                    {!u.approved ? (
+                                      <button onClick={() => handleApproveUser(u._id, true)} className="btn btn-primary" style={{ padding: "0.4rem 0.8rem", fontSize: "0.75rem" }}>Grant Access</button>
+                                    ) : (
+                                      <button onClick={() => handleApproveUser(u._id, false)} className="btn btn-secondary" style={{ padding: "0.4rem 0.8rem", fontSize: "0.75rem" }}>Restrict Access</button>
+                                    )}
+                                    <button onClick={() => { setEditingTabsUserId(u._id); setSelectedAdminTabs(u.adminTabs || []); setSelectedDashboardTabs(u.dashboardTabs || []); }} className="btn btn-secondary" style={{ padding: "0.4rem 0.8rem", fontSize: "0.75rem" }}>⚙️ Modules</button>
+                                    {selectedFilterModule && (
+                                      <button
+                                        type="button"
+                                        disabled={moduleUpdatingUserId === u._id}
+                                        onClick={() => handleToggleSingleModule(u, selectedFilterModule.key)}
+                                        className="btn btn-secondary"
+                                        style={{ padding: "0.4rem 0.7rem", fontSize: "0.72rem", color: "#dc2626", borderColor: "rgba(239,68,68,0.3)" }}
+                                        title={`Remove ${selectedFilterModule.label} access from ${u.name}`}
+                                      >
+                                        {moduleUpdatingUserId === u._id ? "..." : "➖ Revoke"}
+                                      </button>
+                                    )}
+                                    <button onClick={() => handleDeleteUser(u._id)} className="btn btn-danger btn-icon" style={{ padding: "0.4rem", width: "auto", height: "auto" }}>🗑</button>
+                                  </div>
+
+                                  {editingTabsUserId === u._id && (
+                                    <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", padding: "1.2rem", borderRadius: "10px", marginTop: "0.5rem", position: "absolute", right: "2rem", zIndex: 10, minWidth: "350px", boxShadow: "0 10px 25px rgba(0,0,0,0.15)" }}>
+                                      
+                                      {/* Section 1: Admin Panel Tabs */}
+                                      <div style={{ marginBottom: "0.75rem", fontWeight: "bold", fontSize: "0.9rem", color: "#333", borderBottom: "1px solid #e2e8f0", paddingBottom: "0.5rem" }}>
+                                        🔧 Admin Panel Modules
+                                      </div>
+                                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem", marginBottom: "1.5rem" }}>
+                                        {AVAILABLE_ADMIN_TABS.map(tab => (
+                                          <label key={tab.id} style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.8rem", cursor: "pointer", color: "#000" }}>
+                                            <input 
+                                              type="checkbox" 
+                                              checked={selectedAdminTabs.includes(tab.id)}
+                                              onChange={(e) => {
+                                                if (e.target.checked) setSelectedAdminTabs([...selectedAdminTabs, tab.id]);
+                                                else setSelectedAdminTabs(selectedAdminTabs.filter(id => id !== tab.id));
+                                              }}
+                                            />
+                                            {tab.label}
+                                          </label>
+                                        ))}
+                                      </div>
+
+                                      {/* Section 2: Dashboard Pages */}
+                                      <div style={{ marginBottom: "0.75rem", fontWeight: "bold", fontSize: "0.9rem", color: "#333", borderBottom: "1px solid #e2e8f0", paddingBottom: "0.5rem" }}>
+                                        📊 Result Hub Pages
+                                      </div>
+                                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem", marginBottom: "1.5rem" }}>
+                                        {AVAILABLE_DASHBOARD_PAGES.map(page => (
+                                          <label key={page.id} style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.8rem", cursor: "pointer", color: "#000" }}>
+                                            <input 
+                                              type="checkbox" 
+                                              checked={selectedDashboardTabs.includes(page.id)}
+                                              onChange={(e) => {
+                                                if (e.target.checked) setSelectedDashboardTabs([...selectedDashboardTabs, page.id]);
+                                                else setSelectedDashboardTabs(selectedDashboardTabs.filter(id => id !== page.id));
+                                              }}
+                                            />
+                                            {page.label}
+                                          </label>
+                                        ))}
+                                      </div>
+
+                                      <div style={{ display: "flex", gap: "0.5rem", justifyContent: "flex-end" }}>
+                                        <button onClick={() => setEditingTabsUserId(null)} className="btn btn-secondary" style={{ padding: "0.4rem 0.8rem", fontSize: "0.8rem", color: "#333", background: "#f1f5f9", border: "1px solid #cbd5e1" }}>Cancel</button>
+                                        <button onClick={() => handleApproveUser(u._id, u.approved, selectedAdminTabs, selectedDashboardTabs)} className="btn btn-primary" style={{ padding: "0.4rem 0.8rem", fontSize: "0.8rem", background: "#3b82f6", color: "#fff", border: "none" }}>Save</button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                ) : (
+                  <div className="module-access-layout">
+                    {/* Left Panel: All Modules Picker with Staff Counts */}
+                    <div style={{
+                      background: "var(--bg-main)",
+                      border: "1px solid var(--border-color)",
+                      borderRadius: "14px",
+                      padding: "1rem",
+                      maxHeight: "650px",
+                      overflowY: "auto"
+                    }}>
+                      <input
+                        type="text"
+                        className="text-input"
+                        placeholder="🔍 Search module..."
+                        value={moduleSearchQuery}
+                        onChange={e => setModuleSearchQuery(e.target.value)}
+                        style={{ padding: "0.45rem 0.75rem", fontSize: "0.82rem", marginBottom: "0.85rem" }}
+                      />
+
+                      {matchingAdminMods.length > 0 && (
+                        <>
+                          <div style={{ fontSize: "0.72rem", fontWeight: "800", textTransform: "uppercase", color: "var(--text-muted)", letterSpacing: "0.05em", marginBottom: "0.45rem", paddingLeft: "0.25rem" }}>
+                            🔧 Admin Panel Modules
+                          </div>
+                          <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem", marginBottom: "1rem" }}>
+                            {matchingAdminMods.map(tab => {
+                              const key = `admin:${tab.id}`;
+                              const count = users.filter(u => userHasModule(u, key)).length;
+                              const isSelected = activeMod?.key === key;
+                              return (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  onClick={() => setActiveInspectModuleKey(key)}
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    gap: "0.5rem",
+                                    width: "100%",
+                                    padding: "0.55rem 0.75rem",
+                                    borderRadius: "10px",
+                                    border: isSelected ? "1px solid var(--primary)" : "1px solid transparent",
+                                    background: isSelected ? "var(--primary-light)" : "var(--bg-card)",
+                                    color: isSelected ? "var(--primary)" : "var(--text-main)",
+                                    fontWeight: isSelected ? "700" : "500",
+                                    fontSize: "0.82rem",
+                                    cursor: "pointer",
+                                    textAlign: "left"
+                                  }}
+                                >
+                                  <span>{tab.label}</span>
+                                  <span style={{
+                                    fontSize: "0.72rem",
+                                    fontWeight: "700",
+                                    padding: "2px 8px",
+                                    borderRadius: "99px",
+                                    background: count > 0 ? "rgba(16, 185, 129, 0.15)" : "var(--bg-main)",
+                                    color: count > 0 ? "#047857" : "var(--text-muted)",
+                                    flexShrink: 0
+                                  }}>
+                                    {count}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+
+                      {matchingDashMods.length > 0 && (
+                        <>
+                          <div style={{ fontSize: "0.72rem", fontWeight: "800", textTransform: "uppercase", color: "var(--text-muted)", letterSpacing: "0.05em", marginBottom: "0.45rem", paddingLeft: "0.25rem" }}>
+                            📊 Result Hub Pages
+                          </div>
+                          <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+                            {matchingDashMods.map(page => {
+                              const key = `dash:${page.id}`;
+                              const count = users.filter(u => userHasModule(u, key)).length;
+                              const isSelected = activeMod?.key === key;
+                              return (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  onClick={() => setActiveInspectModuleKey(key)}
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    gap: "0.5rem",
+                                    width: "100%",
+                                    padding: "0.55rem 0.75rem",
+                                    borderRadius: "10px",
+                                    border: isSelected ? "1px solid var(--primary)" : "1px solid transparent",
+                                    background: isSelected ? "var(--primary-light)" : "var(--bg-card)",
+                                    color: isSelected ? "var(--primary)" : "var(--text-main)",
+                                    fontWeight: isSelected ? "700" : "500",
+                                    fontSize: "0.82rem",
+                                    cursor: "pointer",
+                                    textAlign: "left"
+                                  }}
+                                >
+                                  <span>{page.label}</span>
+                                  <span style={{
+                                    fontSize: "0.72rem",
+                                    fontWeight: "700",
+                                    padding: "2px 8px",
+                                    borderRadius: "99px",
+                                    background: count > 0 ? "rgba(14, 165, 233, 0.15)" : "var(--bg-main)",
+                                    color: count > 0 ? "#0369a1" : "var(--text-muted)",
+                                    flexShrink: 0
+                                  }}>
+                                    {count}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Right Panel: Selected Module Access Lists */}
+                    {activeMod && (
+                      <div style={{
+                        background: "var(--bg-card)",
+                        border: "1px solid var(--border-color)",
+                        borderRadius: "14px",
+                        padding: "1.25rem"
+                      }}>
+                        <div style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: "0.75rem",
+                          paddingBottom: "1rem",
+                          marginBottom: "1.25rem",
+                          borderBottom: "1px solid var(--border-color)"
+                        }}>
+                          <div>
+                            <div style={{ fontSize: "0.72rem", fontWeight: "700", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                              {activeMod.category === "admin" ? "🔧 Admin Panel Module" : "📊 Result Hub Page"}
+                            </div>
+                            <h4 style={{ margin: "0.15rem 0 0 0", color: "var(--text-main)", fontSize: "1.15rem" }}>
+                              {activeMod.label}
+                            </h4>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => {
+                              setFilterModuleKey(activeMod.key);
+                              setUserAccessSubView("faculty");
+                            }}
+                            style={{ padding: "0.45rem 0.9rem", fontSize: "0.8rem" }}
+                          >
+                            📋 Open in Faculty Table
+                          </button>
+                        </div>
+
+                        {/* Granted Users */}
+                        <div style={{ marginBottom: "1.75rem" }}>
+                          <div style={{ fontSize: "0.85rem", fontWeight: "700", color: "#047857", marginBottom: "0.75rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                            <span>✅ Access Granted ({grantedUsers.length})</span>
+                          </div>
+                          {grantedUsers.length === 0 ? (
+                            <div style={{ padding: "1rem", borderRadius: "10px", background: "var(--bg-main)", color: "var(--text-muted)", fontSize: "0.85rem", border: "1px dashed var(--border-color)" }}>
+                              No faculty currently have access to <strong>{activeMod.label}</strong>. Use "+ Grant" below to assign access.
+                            </div>
+                          ) : (
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "0.75rem" }}>
+                              {grantedUsers.map(u => (
+                                <div key={u._id} style={{
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  gap: "0.75rem",
+                                  padding: "0.75rem 0.9rem",
+                                  borderRadius: "10px",
+                                  background: "rgba(16, 185, 129, 0.06)",
+                                  border: "1px solid rgba(16, 185, 129, 0.25)"
+                                }}>
+                                  <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontWeight: "700", fontSize: "0.88rem", color: "var(--text-main)", overflowWrap: "anywhere" }}>{u.name}</div>
+                                    <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                                      {u.designation || "Faculty"} • {u.department || "-"} {!u.approved && "• (Pending)"}
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={moduleUpdatingUserId === u._id}
+                                    onClick={() => handleToggleSingleModule(u, activeMod.key)}
+                                    className="btn btn-secondary"
+                                    style={{ padding: "0.35rem 0.7rem", fontSize: "0.74rem", color: "#dc2626", borderColor: "rgba(239, 68, 68, 0.3)", flexShrink: 0 }}
+                                  >
+                                    {moduleUpdatingUserId === u._id ? "..." : "Revoke"}
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Other Faculty Without Access */}
+                        <div>
+                          <div style={{ fontSize: "0.85rem", fontWeight: "700", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
+                            🔒 Other Faculty Without Access ({otherUsers.length})
+                          </div>
+                          {otherUsers.length === 0 ? (
+                            <div style={{ padding: "1rem", borderRadius: "10px", background: "var(--bg-main)", color: "var(--text-muted)", fontSize: "0.85rem" }}>
+                              All matching faculty already have access to this module.
+                            </div>
+                          ) : (
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "0.75rem" }}>
+                              {otherUsers.map(u => (
+                                <div key={u._id} style={{
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  gap: "0.75rem",
+                                  padding: "0.75rem 0.9rem",
+                                  borderRadius: "10px",
+                                  background: "var(--bg-main)",
+                                  border: "1px solid var(--border-color)"
+                                }}>
+                                  <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontWeight: "600", fontSize: "0.88rem", color: "var(--text-main)", overflowWrap: "anywhere" }}>{u.name}</div>
+                                    <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                                      {u.designation || "Faculty"} • {u.department || "-"} {!u.approved && "• (Pending)"}
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={moduleUpdatingUserId === u._id}
+                                    onClick={() => handleToggleSingleModule(u, activeMod.key)}
+                                    className="btn btn-primary"
+                                    style={{ padding: "0.35rem 0.75rem", fontSize: "0.74rem", flexShrink: 0 }}
+                                  >
+                                    {moduleUpdatingUserId === u._id ? "..." : "+ Grant"}
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
 
