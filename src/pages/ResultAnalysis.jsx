@@ -17,6 +17,11 @@ export default function ResultAnalysis() {
   const [printBold, setPrintBold] = useState(false);
   const [focusedSubjectIndices, setFocusedSubjectIndices] = useState([]);
   const [focusDropdownOpen, setFocusDropdownOpen] = useState(false);
+  const [analysisSubView, setAnalysisSubView] = useState("report"); // "report" | "quickList"
+  const [quickSubjectIdx, setQuickSubjectIdx] = useState("0");
+  const [quickStatusFilter, setQuickStatusFilter] = useState("absent"); // "absent" | "fail" | "both"
+  const [quickShowDetails, setQuickShowDetails] = useState(false);
+  const [copiedQuickList, setCopiedQuickList] = useState(false);
 
   const toggleSubjectFocus = (idx) => {
     setFocusedSubjectIndices(prev => {
@@ -693,6 +698,117 @@ export default function ResultAnalysis() {
     return new Date().toLocaleDateString('en-GB').replace(/\//g, '.');
   };
 
+  const subjectCount = (classData.subjects || []).length;
+  const effectiveQuickSubjectIdx =
+    quickSubjectIdx === "ALL" || (Number(quickSubjectIdx) >= 0 && Number(quickSubjectIdx) < subjectCount)
+      ? quickSubjectIdx
+      : (subjectCount > 0 ? "0" : "ALL");
+
+  const getSubjectDisplayTitle = (idx) => {
+    const rawSub = (classData.subjects || [])[idx] || "";
+    const detail = cd && cd[idx];
+    if (detail?.courseCode && detail?.courseName) return `${detail.courseCode} - ${detail.courseName}`;
+    return detail?.courseName || detail?.courseCode || rawSub;
+  };
+
+  const getQuickSubjectMatches = (statusMode = quickStatusFilter) => {
+    const indices = effectiveQuickSubjectIdx === "ALL"
+      ? (classData.subjects || []).map((_, i) => i)
+      : [Number(effectiveQuickSubjectIdx)];
+
+    const list = [];
+    students.forEach((s) => {
+      const matchedItems = [];
+      indices.forEach((idx) => {
+        const val = (s.marks || [])[idx];
+        const absent = isAbsent(val);
+        const fail = !absent && isFail(val);
+        if (
+          (statusMode === "absent" && absent) ||
+          (statusMode === "fail" && fail) ||
+          (statusMode === "both" && (absent || fail))
+        ) {
+          matchedItems.push({
+            subject: getSubjectDisplayTitle(idx),
+            mark: (val || "").toString().trim() || "-",
+            status: absent ? "Absent" : "Fail"
+          });
+        }
+      });
+      if (matchedItems.length > 0) {
+        list.push({
+          regNo: s.regNo || "-",
+          name: s.name || "-",
+          matchedItems
+        });
+      }
+    });
+    return list;
+  };
+
+  const quickAbsentList = getQuickSubjectMatches("absent");
+  const quickFailList = getQuickSubjectMatches("fail");
+  const quickBothList = getQuickSubjectMatches("both");
+  const activeQuickList =
+    quickStatusFilter === "absent"
+      ? quickAbsentList
+      : quickStatusFilter === "fail"
+      ? quickFailList
+      : quickBothList;
+
+  const quickStatusTitle =
+    quickStatusFilter === "absent"
+      ? "Absentees List"
+      : quickStatusFilter === "fail"
+      ? "Failed Students List"
+      : "Absentees & Failed Students List";
+
+  const quickSubjectTitle =
+    effectiveQuickSubjectIdx === "ALL"
+      ? "All Subjects"
+      : getSubjectDisplayTitle(Number(effectiveQuickSubjectIdx));
+
+  const handleCopyQuickNames = async () => {
+    if (activeQuickList.length === 0) return;
+    const text = activeQuickList
+      .map((item, idx) =>
+        quickShowDetails
+          ? `${idx + 1}. ${item.name} (${item.regNo}) - ${item.matchedItems.map(m => `${m.status}: ${m.mark}`).join(", ")}`
+          : `${idx + 1}. ${item.name}`
+      )
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedQuickList(true);
+      setTimeout(() => setCopiedQuickList(false), 2000);
+    } catch {
+      alert("Copy failed. Please copy manually from the list.");
+    }
+  };
+
+  const handleExportQuickExcel = () => {
+    if (activeQuickList.length === 0) return;
+    const rows = activeQuickList.map((item, idx) =>
+      quickShowDetails
+        ? {
+            "S.No": idx + 1,
+            "Reg No": item.regNo,
+            "Student Name": item.name,
+            "Subject": quickSubjectTitle,
+            "Details": item.matchedItems.map(m => `${m.subject}: ${m.status} (${m.mark})`).join(" | ")
+          }
+        : {
+            "S.No": idx + 1,
+            "Student Name": item.name
+          }
+    );
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Student List");
+    const safeSub = String(quickSubjectTitle).replace(/[^a-z0-9]+/gi, "_").slice(0, 30);
+    XLSX.writeFile(wb, `${classData.yearSemSec.replace(/\//g, "-")}_${safeSub}_${quickStatusFilter}.xlsx`);
+  };
+
 
   const tblStyle = { width: "100%", borderCollapse: "collapse", textAlign: "center", fontSize: "12px", borderColor: "black", color: "black" };
   const thStyle = { padding: "6px", background: "#f2f2f2", border: "1px solid black" };
@@ -703,6 +819,33 @@ export default function ResultAnalysis() {
       <h1>Result Analysis</h1>
       {renderFilterRow()}
       {renderClassSelector()}
+
+      {/* Sub-View Switcher */}
+      <div className="no-print" style={{
+        display: "flex",
+        gap: "10px",
+        flexWrap: "wrap",
+        marginBottom: "20px",
+        paddingBottom: "12px",
+        borderBottom: "1px solid var(--border-color)"
+      }}>
+        <button
+          type="button"
+          className={`btn ${analysisSubView === "report" ? "btn-primary" : "btn-secondary"}`}
+          onClick={() => setAnalysisSubView("report")}
+          style={{ padding: "0.55rem 1.15rem", fontSize: "0.88rem" }}
+        >
+          📊 Full Class Analysis Report
+        </button>
+        <button
+          type="button"
+          className={`btn ${analysisSubView === "quickList" ? "btn-primary" : "btn-secondary"}`}
+          onClick={() => setAnalysisSubView("quickList")}
+          style={{ padding: "0.55rem 1.15rem", fontSize: "0.88rem" }}
+        >
+          📋 Subject Absent / Fail List
+        </button>
+      </div>
 
       <style>{`
               @media print {
@@ -728,17 +871,240 @@ export default function ResultAnalysis() {
                   margin: 0 !important;
                   border: none !important;
                 }
-                .printable-analysis { 
+                .printable-analysis, .printable-quick-list { 
                   display: block !important;
                   width: 100% !important;
                   padding: 0 !important;
                   margin: 0 !important;
+                  border: none !important;
+                  box-shadow: none !important;
+                  background: white !important;
+                  color: black !important;
                 }
                 .print-bold-text, .print-bold-text th, .print-bold-text td, .print-bold-text span, .print-bold-text div, .print-bold-text p, .print-bold-text h3 {
                   font-weight: bold !important;
                 }
               }
       `}</style>
+
+      {analysisSubView === "quickList" ? (
+        <div className="glass-card fade-in" style={{ padding: "1.5rem" }}>
+          <div className="no-print" style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: "1rem",
+            marginBottom: "1.5rem",
+            paddingBottom: "1.25rem",
+            borderBottom: "1px solid var(--border-color)"
+          }}>
+            <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap", alignItems: "flex-end" }}>
+              <div style={{ minWidth: "260px", flex: "1 1 280px" }}>
+                <label className="input-label" style={{ marginBottom: "0.35rem" }}>Select Subject</label>
+                <select
+                  className="select-input"
+                  value={effectiveQuickSubjectIdx}
+                  onChange={e => setQuickSubjectIdx(e.target.value)}
+                >
+                  {(classData.subjects || []).map((_, idx) => (
+                    <option key={idx} value={String(idx)}>
+                      {getSubjectDisplayTitle(idx)}
+                    </option>
+                  ))}
+                  <option value="ALL">📚 All Subjects ({(classData.subjects || []).length})</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="input-label" style={{ marginBottom: "0.35rem" }}>Select Status</label>
+                <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className={`btn ${quickStatusFilter === "absent" ? "btn-primary" : "btn-secondary"}`}
+                    onClick={() => setQuickStatusFilter("absent")}
+                    style={{
+                      padding: "0.55rem 1rem",
+                      fontSize: "0.84rem",
+                      ...(quickStatusFilter === "absent" ? { background: "linear-gradient(135deg, #f59e0b, #d97706)" } : {})
+                    }}
+                  >
+                    🚫 Absentees ({quickAbsentList.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${quickStatusFilter === "fail" ? "btn-primary" : "btn-secondary"}`}
+                    onClick={() => setQuickStatusFilter("fail")}
+                    style={{
+                      padding: "0.55rem 1rem",
+                      fontSize: "0.84rem",
+                      ...(quickStatusFilter === "fail" ? { background: "linear-gradient(135deg, #ef4444, #dc2626)" } : {})
+                    }}
+                  >
+                    ❌ Fail ({quickFailList.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${quickStatusFilter === "both" ? "btn-primary" : "btn-secondary"}`}
+                    onClick={() => setQuickStatusFilter("both")}
+                    style={{ padding: "0.55rem 1rem", fontSize: "0.84rem" }}
+                  >
+                    ⚠️ Both ({quickBothList.length})
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", cursor: "pointer", fontSize: "0.86rem", fontWeight: "600", color: "var(--text-main)" }}>
+                <input
+                  type="checkbox"
+                  checked={quickShowDetails}
+                  onChange={e => setQuickShowDetails(e.target.checked)}
+                  style={{ width: "16px", height: "16px" }}
+                />
+                <span>Show Reg.No &amp; Mark / Status (Unchecked = Names Only)</span>
+              </label>
+
+              <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={activeQuickList.length === 0}
+                  onClick={handleCopyQuickNames}
+                  style={{ padding: "0.45rem 0.95rem", fontSize: "0.82rem" }}
+                >
+                  {copiedQuickList ? "✅ Copied!" : "📋 Copy Names"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={activeQuickList.length === 0}
+                  onClick={handleExportQuickExcel}
+                  style={{ padding: "0.45rem 0.95rem", fontSize: "0.82rem" }}
+                >
+                  📥 Download Excel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={activeQuickList.length === 0}
+                  onClick={() => window.print()}
+                  style={{ padding: "0.45rem 0.95rem", fontSize: "0.82rem" }}
+                >
+                  🖨️ Print List
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="printable-quick-list">
+            <div style={{ marginBottom: "1rem" }}>
+              <h3 style={{ margin: 0, fontSize: "1.15rem", color: "var(--text-main)" }}>
+                {quickStatusTitle} — {quickSubjectTitle}
+              </h3>
+              <div style={{ fontSize: "0.84rem", color: "var(--text-muted)", marginTop: "4px" }}>
+                Class: <strong>{classData.yearSemSec}</strong> • Exam: <strong>{classData.examName}</strong> • Total: <strong>{activeQuickList.length} Student{activeQuickList.length === 1 ? "" : "s"}</strong>
+              </div>
+            </div>
+
+            {activeQuickList.length === 0 ? (
+              <div style={{
+                padding: "2rem",
+                textAlign: "center",
+                borderRadius: "12px",
+                background: "rgba(16, 185, 129, 0.08)",
+                border: "1px dashed rgba(16, 185, 129, 0.35)",
+                color: "#047857",
+                fontWeight: "700",
+                fontSize: "0.95rem"
+              }}>
+                🎉 Nil — No students found under {quickStatusTitle} for {quickSubjectTitle}.
+              </div>
+            ) : !quickShowDetails ? (
+              <div style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))",
+                gap: "0.65rem"
+              }}>
+                {activeQuickList.map((item, idx) => (
+                  <div
+                    key={item.regNo + idx}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "10px",
+                      padding: "0.7rem 0.95rem",
+                      borderRadius: "10px",
+                      background: "var(--bg-main)",
+                      border: "1px solid var(--border-color)",
+                      fontWeight: "700",
+                      fontSize: "0.92rem",
+                      color: "var(--text-main)"
+                    }}
+                  >
+                    <span style={{
+                      minWidth: "26px",
+                      height: "26px",
+                      borderRadius: "50%",
+                      background: quickStatusFilter === "fail" ? "rgba(239, 68, 68, 0.14)" : "rgba(245, 158, 11, 0.16)",
+                      color: quickStatusFilter === "fail" ? "#dc2626" : "#b45309",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      fontSize: "0.76rem",
+                      fontWeight: "800"
+                    }}>
+                      {idx + 1}
+                    </span>
+                    <span style={{ overflowWrap: "anywhere" }}>{item.name}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="table-container" style={{ marginTop: "0.5rem" }}>
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: "60px" }}>S.No</th>
+                      <th>Reg. No</th>
+                      <th>Student Name</th>
+                      <th>{effectiveQuickSubjectIdx === "ALL" ? "Subjects & Status" : "Mark / Grade & Status"}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeQuickList.map((item, idx) => (
+                      <tr key={item.regNo + idx}>
+                        <td style={{ fontWeight: "700" }}>{idx + 1}</td>
+                        <td style={{ fontFamily: "monospace", fontWeight: "600" }}>{item.regNo}</td>
+                        <td style={{ fontWeight: "700" }}>{item.name}</td>
+                        <td>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                            {item.matchedItems.map((m, mIdx) => (
+                              <span
+                                key={mIdx}
+                                style={{
+                                  fontSize: "0.78rem",
+                                  fontWeight: "700",
+                                  padding: "3px 9px",
+                                  borderRadius: "6px",
+                                  background: m.status === "Absent" ? "rgba(245, 158, 11, 0.15)" : "rgba(239, 68, 68, 0.14)",
+                                  color: m.status === "Absent" ? "#b45309" : "#dc2626"
+                                }}
+                              >
+                                {effectiveQuickSubjectIdx === "ALL" ? `${m.subject}: ` : ""}{m.status} ({m.mark})
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
 
       {/* Focus Mode Subject Selector */}
       <div className="no-print" style={{ 
@@ -1309,6 +1675,8 @@ export default function ResultAnalysis() {
         </div>
 
       </div>
+        </>
+      )}
     </div>
   );
 }
