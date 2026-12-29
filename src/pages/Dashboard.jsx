@@ -4,6 +4,7 @@ import { Settings, FileEdit, BarChart, Trophy, ArrowRight, Calendar, Users, Mess
 import API from "../api";
 import { RESULT_HUB_PAGES } from "../constants/navigationConfig";
 import { safeGetSession, safeParseArray } from "../utils/safeStorage";
+import { getTimeGreeting } from "../utils/greeting";
 
 export default function Dashboard() {
   const [stats, setStats] = useState([]);
@@ -213,10 +214,91 @@ export default function Dashboard() {
     `}</style>
     <div className="admin-dash-bg fade-in">
       <div className="admin-header-card">
-        <div>
-          <h1 className="admin-header-title">Welcome, {isAdmin ? 'Administrator' : safeGetSession('userName') || 'Faculty'}</h1>
-          <p className="admin-header-subtext">{isAdmin ? 'Monitor academic performance and manage institutional data.' : 'Access your assigned modules and manage student data.'}</p>
-        </div>
+        {isAdmin ? (
+          <div>
+            <h1 className="admin-header-title">Welcome, Administrator</h1>
+            <p className="admin-header-subtext">Monitor academic performance and manage institutional data.</p>
+          </div>
+        ) : (() => {
+          const greeting = getTimeGreeting();
+          const facultyName = safeGetSession("userName") || "Faculty";
+          const facultyPhoto = safeGetSession("userProfilePhoto") || "";
+          const facultyMeta = [safeGetSession("userDesignation"), safeGetSession("userDepartment")].filter(Boolean).join(" • ");
+          return (
+            <div style={{ display: "flex", alignItems: "center", gap: "1.1rem", flexWrap: "wrap" }}>
+              {facultyPhoto ? (
+                <img
+                  src={facultyPhoto}
+                  alt={facultyName}
+                  style={{
+                    width: "60px",
+                    height: "60px",
+                    borderRadius: "50%",
+                    objectFit: "cover",
+                    border: "2.5px solid rgba(255, 255, 255, 0.85)",
+                    boxShadow: "0 8px 20px rgba(0, 0, 0, 0.25)",
+                    flexShrink: 0
+                  }}
+                />
+              ) : (
+                <div style={{
+                  width: "56px",
+                  height: "56px",
+                  borderRadius: "50%",
+                  background: "rgba(255, 255, 255, 0.16)",
+                  border: "2px solid rgba(255, 255, 255, 0.45)",
+                  color: "#ffffff",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontSize: "1.4rem",
+                  fontWeight: "800",
+                  flexShrink: 0
+                }}>
+                  {facultyName.trim().charAt(0).toUpperCase()}
+                </div>
+              )}
+              <div>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "0.3rem" }}>
+                  <span style={{
+                    fontSize: "0.78rem",
+                    fontWeight: "700",
+                    color: "#e0f2fe",
+                    background: "rgba(255, 255, 255, 0.14)",
+                    padding: "3px 10px",
+                    borderRadius: "99px"
+                  }}>
+                    {greeting.emoji} {greeting.label}
+                  </span>
+                  {facultyMeta && (
+                    <span style={{
+                      fontSize: "0.76rem",
+                      fontWeight: "700",
+                      color: "#bfdbfe",
+                      background: "rgba(15, 23, 42, 0.25)",
+                      padding: "3px 10px",
+                      borderRadius: "99px"
+                    }}>
+                      {facultyMeta}
+                    </span>
+                  )}
+                  <span style={{
+                    fontSize: "0.76rem",
+                    fontWeight: "700",
+                    color: "#a7f3d0",
+                    background: "rgba(16, 185, 129, 0.2)",
+                    padding: "3px 10px",
+                    borderRadius: "99px"
+                  }}>
+                    {cards.length} Active {cards.length === 1 ? "Module" : "Modules"}
+                  </span>
+                </div>
+                <h1 className="admin-header-title">Welcome back, {facultyName}!</h1>
+                <p className="admin-header-subtext">Access your assigned modules and manage student records smoothly.</p>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       <div className="card-grid">

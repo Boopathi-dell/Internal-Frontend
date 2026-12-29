@@ -24,6 +24,7 @@ import { LayoutDashboard, Settings, FileEdit, BarChart, Trophy, LogOut, MessageS
 import './App.css';
 import ErrorBoundary from "./ErrorBoundary";
 import ProfilePhotoModal from "./components/ProfilePhotoModal";
+import { getTimeGreeting } from "./utils/greeting";
 import { RESULT_HUB_PAGES } from "./constants/navigationConfig";
 import {
   safeGetSession,
@@ -77,6 +78,7 @@ function App() {
     safeGetSession("role") === "user" ? (safeGetSession("userProfilePhoto") || "") : ""
   );
   const [photoPreview, setPhotoPreview] = useState(null);
+  const [facultyWelcomeToast, setFacultyWelcomeToast] = useState(null);
 
   useEffect(() => {
     // If authState is loading, we just check session storage and set initial state
@@ -308,8 +310,24 @@ function App() {
     }
   };
 
+  useEffect(() => {
+    if (!facultyWelcomeToast) return;
+    const timer = setTimeout(() => setFacultyWelcomeToast(null), 4200);
+    return () => clearTimeout(timer);
+  }, [facultyWelcomeToast]);
+
   const handleLogin = (state) => {
     if (state === "admin" || state === "printAdmin" || state === "user" || state === "student") {
+      if (state === "admin") {
+        setAdminProfilePhoto(safeGetSession("adminProfilePhoto") || "");
+      } else if (state === "user") {
+        const photo = safeGetSession("userProfilePhoto") || "";
+        const name = safeGetSession("userName") || "Faculty";
+        const dept = safeGetSession("userDepartment") || "";
+        const designation = safeGetSession("userDesignation") || "";
+        setUserProfilePhoto(photo);
+        setFacultyWelcomeToast({ name, dept, designation, photo });
+      }
       setAuthState(state);
       navigate("/");
     } else if (state === "showUserLogin") {
@@ -331,12 +349,15 @@ function App() {
     safeRemoveSession("role");
     safeRemoveSession("userName");
     safeRemoveSession("userId");
+    safeRemoveSession("userDepartment");
+    safeRemoveSession("userDesignation");
     safeRemoveSession("adminTabs");
     safeRemoveSession("dashboardTabs");
     safeRemoveSession("adminProfilePhoto");
     safeRemoveSession("userProfilePhoto");
     setAdminProfilePhoto("");
     setUserProfilePhoto("");
+    setFacultyWelcomeToast(null);
     setAuthState("userLogin");
     navigate("/");
   };
@@ -600,6 +621,97 @@ function App() {
           ✨ DEVELOPED BY P.BOOPATHI - CSE
         </div>
       )}
+      {facultyWelcomeToast && !isAdmin && !isPrintAdmin && !isStudent && (() => {
+        const greeting = getTimeGreeting();
+        const roleMeta = [facultyWelcomeToast.designation, facultyWelcomeToast.dept].filter(Boolean).join(" • ");
+        return (
+          <div
+            className="no-print"
+            style={{
+              position: "fixed",
+              top: "20px",
+              right: "20px",
+              zIndex: 10040,
+              maxWidth: "370px",
+              width: "calc(100vw - 32px)",
+              background: "linear-gradient(135deg, #065f46 0%, #0f172a 100%)",
+              color: "#ffffff",
+              borderRadius: "18px",
+              padding: "1rem 1.15rem",
+              border: "1px solid rgba(52, 211, 153, 0.45)",
+              boxShadow: "0 20px 45px rgba(15, 23, 42, 0.35), 0 0 20px rgba(16, 185, 129, 0.2)",
+              display: "flex",
+              alignItems: "center",
+              gap: "12px",
+              animation: "slideUp 0.35s cubic-bezier(0.16, 1, 0.3, 1)"
+            }}
+          >
+            {facultyWelcomeToast.photo ? (
+              <img
+                src={facultyWelcomeToast.photo}
+                alt={facultyWelcomeToast.name}
+                style={{
+                  width: "50px",
+                  height: "50px",
+                  borderRadius: "50%",
+                  objectFit: "cover",
+                  border: "2px solid #34d399",
+                  flexShrink: 0
+                }}
+              />
+            ) : (
+              <div style={{
+                width: "50px",
+                height: "50px",
+                borderRadius: "50%",
+                background: "rgba(52, 211, 153, 0.2)",
+                border: "2px solid #34d399",
+                color: "#6ee7b7",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontWeight: "800",
+                fontSize: "1.2rem",
+                flexShrink: 0
+              }}>
+                {(facultyWelcomeToast.name || "F").trim().charAt(0).toUpperCase()}
+              </div>
+            )}
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: "0.74rem", fontWeight: "700", color: "#6ee7b7", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                {greeting.emoji} {greeting.label}
+              </div>
+              <div style={{ fontSize: "1rem", fontWeight: "800", lineHeight: 1.25, marginTop: "2px", overflowWrap: "anywhere" }}>
+                Welcome, {facultyWelcomeToast.name}!
+              </div>
+              <div style={{ fontSize: "0.78rem", color: "#cbd5e1", marginTop: "3px" }}>
+                {roleMeta ? `${roleMeta} • Have a great session!` : "Have a productive session ahead!"}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFacultyWelcomeToast(null)}
+              title="Dismiss"
+              style={{
+                background: "rgba(255, 255, 255, 0.12)",
+                border: "none",
+                color: "#e2e8f0",
+                width: "26px",
+                height: "26px",
+                borderRadius: "50%",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+                flexShrink: 0,
+                alignSelf: "flex-start"
+              }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        );
+      })()}
       <ProfilePhotoModal photo={photoPreview} onClose={() => setPhotoPreview(null)} />
     </div>
   );

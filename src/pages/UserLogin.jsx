@@ -23,6 +23,8 @@ export default function UserLogin({ onLogin, onSwitch }) {
       safeSetSession("role", "user");
       safeSetSession("userName", res.data.name || "");
       safeSetSession("userId", res.data.userId || "");
+      safeSetSession("userDepartment", res.data.department || "");
+      safeSetSession("userDesignation", res.data.designation || "");
       safeSetSession("adminTabs", JSON.stringify(Array.isArray(res.data.adminTabs) ? res.data.adminTabs : []));
       safeSetSession("dashboardTabs", JSON.stringify(Array.isArray(res.data.dashboardTabs) ? res.data.dashboardTabs : []));
       if (res.data.profilePhoto) safeSetSession("userProfilePhoto", res.data.profilePhoto);
