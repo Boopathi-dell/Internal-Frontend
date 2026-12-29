@@ -72,6 +72,9 @@ function App() {
   const [adminProfilePhoto, setAdminProfilePhoto] = useState(() =>
     safeGetSession("role") === "admin" ? (safeGetSession("adminProfilePhoto") || "") : ""
   );
+  const [userProfilePhoto, setUserProfilePhoto] = useState(() =>
+    safeGetSession("role") === "user" ? (safeGetSession("userProfilePhoto") || "") : ""
+  );
 
   useEffect(() => {
     // If authState is loading, we just check session storage and set initial state
@@ -168,6 +171,17 @@ function App() {
         window.removeEventListener('click', resetInactivityTimer);
         window.removeEventListener('scroll', resetInactivityTimer);
       };
+    } else if (authState === "user") {
+      API.get("/api/auth/user/profile-photo", {
+        headers: { Authorization: `Bearer ${safeGetSession("token")}` }
+      })
+        .then(res => {
+          const photo = res.data?.profilePhoto || "";
+          setUserProfilePhoto(photo);
+          if (photo) safeSetSession("userProfilePhoto", photo);
+          else safeRemoveSession("userProfilePhoto");
+        })
+        .catch(() => {});
     } else if (authState === "student") {
       fetchStudentUnreadCount();
       subscribeStudentToPushNotifications();
@@ -318,7 +332,9 @@ function App() {
     safeRemoveSession("adminTabs");
     safeRemoveSession("dashboardTabs");
     safeRemoveSession("adminProfilePhoto");
+    safeRemoveSession("userProfilePhoto");
     setAdminProfilePhoto("");
+    setUserProfilePhoto("");
     setAuthState("userLogin");
     navigate("/");
   };
@@ -476,10 +492,10 @@ function App() {
             alignItems: "center",
             gap: "12px"
           }}>
-            {isAdmin && adminProfilePhoto && (
+            {(isAdmin ? adminProfilePhoto : (!isPrintAdmin && !isStudent ? userProfilePhoto : "")) && (
               <img
-                src={adminProfilePhoto}
-                alt="Administrator"
+                src={isAdmin ? adminProfilePhoto : userProfilePhoto}
+                alt={isAdmin ? "Administrator" : (safeGetSession("userName") || "Faculty")}
                 style={{
                   width: "44px",
                   height: "44px",

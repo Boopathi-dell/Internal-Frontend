@@ -1,7 +1,7 @@
 import { useState } from "react";
 import API from "../api";
 import { Eye, EyeOff } from "lucide-react";
-import { safeSetSession } from "../utils/safeStorage";
+import { safeSetSession, safeRemoveSession } from "../utils/safeStorage";
 
 export default function UserLogin({ onLogin, onSwitch }) {
   const [email, setEmail] = useState("");
@@ -25,6 +25,8 @@ export default function UserLogin({ onLogin, onSwitch }) {
       safeSetSession("userId", res.data.userId || "");
       safeSetSession("adminTabs", JSON.stringify(Array.isArray(res.data.adminTabs) ? res.data.adminTabs : []));
       safeSetSession("dashboardTabs", JSON.stringify(Array.isArray(res.data.dashboardTabs) ? res.data.dashboardTabs : []));
+      if (res.data.profilePhoto) safeSetSession("userProfilePhoto", res.data.profilePhoto);
+      else safeRemoveSession("userProfilePhoto");
       onLogin("user");
     } catch (err) {
       setError(err.response?.data?.error || err.message || "Faculty credentials rejected");

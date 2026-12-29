@@ -168,6 +168,7 @@ export default function AdminPanel() {
   );
   const [photoSaving, setPhotoSaving] = useState(false);
   const [photoMessage, setPhotoMessage] = useState("");
+  const [uploadingUserPhotoId, setUploadingUserPhotoId] = useState(null);
 
   // Letter template states
   const [letterTemplate, setLetterTemplate] = useState({
@@ -2450,7 +2451,7 @@ export default function AdminPanel() {
     }
   };
 
-  const compressAdminAvatar = (file) => new Promise((resolve, reject) => {
+  const compressProfileAvatar = (file) => new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("Failed to read selected file"));
     reader.onload = () => {
@@ -2480,7 +2481,7 @@ export default function AdminPanel() {
     setPhotoMessage("");
     setPhotoSaving(true);
     try {
-      const compressedDataUrl = await compressAdminAvatar(file);
+      const compressedDataUrl = await compressProfileAvatar(file);
       const res = await API.post("/api/auth/admin/profile-photo", { profilePhoto: compressedDataUrl }, {
         headers: { Authorization: `Bearer ${sessionStorage.getItem("token")}` }
       });
@@ -2512,6 +2513,39 @@ export default function AdminPanel() {
       setPhotoMessage(err.response?.data?.error || "Failed to remove profile photo.");
     } finally {
       setPhotoSaving(false);
+    }
+  };
+
+  const handleFacultyPhotoUpload = async (targetUser, e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !targetUser?._id) return;
+    setUploadingUserPhotoId(targetUser._id);
+    try {
+      const compressedDataUrl = await compressProfileAvatar(file);
+      await API.post(`/api/auth/users/${targetUser._id}/profile-photo`, { profilePhoto: compressedDataUrl }, {
+        headers: { Authorization: `Bearer ${sessionStorage.getItem("token")}` }
+      });
+      await loadUsers();
+    } catch (err) {
+      alert(err.response?.data?.error || err.message || "Failed to upload faculty photo.");
+    } finally {
+      setUploadingUserPhotoId(null);
+    }
+  };
+
+  const handleRemoveFacultyPhoto = async (targetUser) => {
+    if (!targetUser?._id) return;
+    setUploadingUserPhotoId(targetUser._id);
+    try {
+      await API.post(`/api/auth/users/${targetUser._id}/profile-photo`, { profilePhoto: "" }, {
+        headers: { Authorization: `Bearer ${sessionStorage.getItem("token")}` }
+      });
+      await loadUsers();
+    } catch (err) {
+      alert(err.response?.data?.error || "Failed to remove faculty photo.");
+    } finally {
+      setUploadingUserPhotoId(null);
     }
   };
 
@@ -5071,29 +5105,104 @@ export default function AdminPanel() {
 
                             return (
                               <tr key={u._id}>
-                                <td style={{ minWidth: "200px" }}>
-                                  <div style={{ fontWeight: "700", fontSize: "0.92rem", color: "var(--text-main)", lineHeight: 1.3 }}>
-                                    {u.name}
-                                  </div>
-                                  <div style={{ fontSize: "0.77rem", color: "var(--text-muted)", marginTop: "2px", wordBreak: "break-word" }}>
-                                    {u.email}
-                                  </div>
-                                  <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "5px", flexWrap: "wrap" }}>
-                                    <span style={{
-                                      fontSize: "0.68rem",
-                                      fontWeight: "700",
-                                      padding: "2px 8px",
-                                      borderRadius: "99px",
-                                      background: "rgba(99,102,241,0.12)",
-                                      color: "var(--primary)"
+                                <td style={{ minWidth: "225px" }}>
+                                  <div style={{ display: "flex", alignItems: "flex-start", gap: "10px" }}>
+                                    <div style={{
+                                      width: "40px",
+                                      height: "40px",
+                                      borderRadius: "50%",
+                                      border: u.profilePhoto ? "2px solid var(--primary)" : "1px dashed var(--border-color)",
+                                      background: u.profilePhoto ? "transparent" : "rgba(99, 102, 241, 0.08)",
+                                      display: "flex",
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                      overflow: "hidden",
+                                      flexShrink: 0,
+                                      marginTop: "2px"
                                     }}>
-                                      {u.department || "-"}
-                                    </span>
-                                    {u.designation && (
-                                      <span style={{ fontSize: "0.72rem", fontWeight: "600", color: "var(--text-muted)" }}>
-                                        {u.designation}
-                                      </span>
-                                    )}
+                                      {u.profilePhoto ? (
+                                        <img
+                                          src={u.profilePhoto}
+                                          alt={u.name}
+                                          style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                                        />
+                                      ) : (
+                                        <span style={{ fontSize: "0.85rem", fontWeight: "800", color: "var(--primary)" }}>
+                                          {(u.name || "F").trim().charAt(0).toUpperCase()}
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    <div style={{ minWidth: 0 }}>
+                                      <div style={{ fontWeight: "700", fontSize: "0.92rem", color: "var(--text-main)", lineHeight: 1.3 }}>
+                                        {u.name}
+                                      </div>
+                                      <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginTop: "2px" }}>
+                                        <span style={{ fontSize: "0.77rem", color: "var(--text-muted)", wordBreak: "break-word" }}>
+                                          {u.email}
+                                        </span>
+                                        <label
+                                          style={{
+                                            fontSize: "0.68rem",
+                                            fontWeight: "700",
+                                            padding: "2px 7px",
+                                            borderRadius: "6px",
+                                            background: "var(--primary-light)",
+                                            color: "var(--primary)",
+                                            border: "1px solid rgba(79, 70, 229, 0.25)",
+                                            cursor: uploadingUserPhotoId === u._id ? "not-allowed" : "pointer",
+                                            whiteSpace: "nowrap"
+                                          }}
+                                          title={u.profilePhoto ? "Change faculty profile photo" : "Upload faculty profile photo"}
+                                        >
+                                          <input
+                                            type="file"
+                                            accept="image/*"
+                                            disabled={uploadingUserPhotoId === u._id}
+                                            onChange={(e) => handleFacultyPhotoUpload(u, e)}
+                                            style={{ display: "none" }}
+                                          />
+                                          {uploadingUserPhotoId === u._id ? "Saving..." : (u.profilePhoto ? "📷 Change" : "📷 Upload")}
+                                        </label>
+                                        {u.profilePhoto && (
+                                          <button
+                                            type="button"
+                                            disabled={uploadingUserPhotoId === u._id}
+                                            onClick={() => handleRemoveFacultyPhoto(u)}
+                                            style={{
+                                              fontSize: "0.68rem",
+                                              fontWeight: "700",
+                                              padding: "2px 6px",
+                                              borderRadius: "6px",
+                                              background: "rgba(239, 68, 68, 0.08)",
+                                              color: "#dc2626",
+                                              border: "1px solid rgba(239, 68, 68, 0.25)",
+                                              cursor: "pointer"
+                                            }}
+                                            title="Remove photo"
+                                          >
+                                            ✕
+                                          </button>
+                                        )}
+                                      </div>
+                                      <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "5px", flexWrap: "wrap" }}>
+                                        <span style={{
+                                          fontSize: "0.68rem",
+                                          fontWeight: "700",
+                                          padding: "2px 8px",
+                                          borderRadius: "99px",
+                                          background: "rgba(99,102,241,0.12)",
+                                          color: "var(--primary)"
+                                        }}>
+                                          {u.department || "-"}
+                                        </span>
+                                        {u.designation && (
+                                          <span style={{ fontSize: "0.72rem", fontWeight: "600", color: "var(--text-muted)" }}>
+                                            {u.designation}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
                                   </div>
                                 </td>
                                 <td style={{ whiteSpace: "nowrap" }}>
